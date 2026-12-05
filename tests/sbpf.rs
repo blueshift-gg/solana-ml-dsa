@@ -632,3 +632,70 @@ fn prepare_into_heap_turbo() {
     black_box(&VerifyingKey::<true>::from_bytes(&TURBO_PUBLIC_KEY)).prepare_into(key);
     black_box(key.public_key_hash());
 }
+
+/// Assemble the account form through the row API, then consume those exact
+/// bytes. The single-row benchmark above does not check its output, while
+/// verification benchmarks use a key prepared at compile time.
+fn prepare_rows_and_verify<const TURBO: bool>(
+    public_key: &[u8],
+    expected: &PreparedVerifyingKey<TURBO>,
+    message: &[u8],
+    context: &[u8],
+    signature: &[u8],
+) {
+    const HEAP: *mut u8 = 0x3_0000_0000 as *mut u8;
+    const GUARD_LEN: usize = 8;
+    const FILL: u8 = 0xa5;
+    let len = PreparedVerifyingKey::<TURBO>::BYTE_LEN;
+    // SAFETY: the SBPF heap is 32 KB of writable, 8-byte aligned memory
+    // owned by this invocation. The key and both guards fit; no allocator
+    // or other heap borrow is used by this test.
+    let storage = unsafe { core::slice::from_raw_parts_mut(HEAP, len + 2 * GUARD_LEN) };
+    storage.fill(FILL);
+    let (before, rest) = storage.split_at_mut(GUARD_LEN);
+    let (bytes, after) = rest.split_at_mut(len);
+    let key = VerifyingKey::<TURBO>::ref_from_bytes(black_box(public_key)).unwrap();
+    let hash_offset = PreparedVerifyingKey::<TURBO>::PUBLIC_KEY_HASH_OFFSET;
+    let row_len = PreparedVerifyingKey::<TURBO>::ROW_BYTE_LEN;
+
+    for index in 0..hash_offset / row_len {
+        let start = index * row_len;
+        let row = PreparedVerifyingKey::<TURBO>::borrow_row_mut(&mut bytes[start..start + row_len])
+            .unwrap();
+        key.prepare_row_into(black_box(index), row).unwrap();
+        assert!(Some(&*row) == black_box(expected).row(index));
+    }
+    // Row preparation must leave the caller-owned hash and account header alone.
+    assert!(bytes[hash_offset..].iter().all(|&byte| byte == FILL));
+    bytes[hash_offset..].copy_from_slice(&key.public_key_hash());
+    assert!(before.iter().all(|&byte| byte == FILL));
+    assert!(after.iter().all(|&byte| byte == FILL));
+    assert!(black_box(&*bytes) == expected.as_bytes());
+
+    let prepared = PreparedVerifyingKey::<TURBO>::ref_from_bytes(bytes).unwrap();
+    assert!(
+        black_box(prepared)
+            .verify_with_context(
+                black_box(message),
+                black_box(context),
+                Signature::ref_from_bytes(black_box(signature)).unwrap(),
+            )
+            .is_ok()
+    );
+}
+
+#[svm_test]
+fn row_prepared_key_verifies() {
+    prepare_rows_and_verify::<false>(&PUBLIC_KEY, &KEY, &MESSAGE, &CONTEXT, &SIGNATURE);
+}
+
+#[svm_test]
+fn row_prepared_key_verifies_turbo() {
+    prepare_rows_and_verify::<true>(
+        &TURBO_PUBLIC_KEY,
+        &TURBO_KEY,
+        &[7; 32],
+        &CONTEXT,
+        &TURBO_SIGNATURE,
+    );
+}
