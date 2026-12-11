@@ -52,7 +52,7 @@ fn noble_signature_verifies_through_every_key_path() {
         Ok(())
     );
     for i in 0..4 {
-        let mut row = [[0; 5]; 256];
+        let mut row = [[0; 256]; 5];
         key.prepare_row_into(i, &mut row).unwrap();
         assert_eq!(prepared.row(i), Some(&row));
     }

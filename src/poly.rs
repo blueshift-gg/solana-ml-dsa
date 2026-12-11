@@ -3,7 +3,7 @@
 //! writing in place, so preparation runs at compile time and no polynomial
 //! is returned by value into a frame. A polynomial is 2 KB.
 
-use crate::ml_dsa_44::PreparedRow;
+use crate::ml_dsa_44::{PreparedPoly, PreparedRow};
 use crate::ntt;
 use crate::params::{
     CTILDEBYTES, D, GAMMA1, N, POLYT1_PACKEDBYTES, POLYW1_PACKEDBYTES, POLYZ_PACKEDBYTES, Q, TAU,
@@ -175,23 +175,23 @@ impl Poly {
         bad
     }
 
-    /// Standard representatives of `c[k] · m`, written into column `col`
-    /// of a prepared row; `m_plantard` is [`plantard_constant`]`(m)`. A
+    /// Standard representatives of `c[k] · m`, written into a prepared
+    /// polynomial; `m_plantard` is [`plantard_constant`]`(m)`. A
     /// Plantard product rather than a `mod Q` of a 128-bit product: on
     /// SBPF a 128-bit division is a software routine, and registration
     /// does this 5,120 times. Inputs are the sampled matrix entries in
     /// `[0, Q)` or `NTT(t1 · 2^d)` outputs below `2^26`, within Plantard's
     /// `Q · 2^8`.
-    pub const fn freeze_scaled_into(&self, m_plantard: u64, row: &mut PreparedRow, col: usize) {
+    pub const fn freeze_scaled_into(&self, m_plantard: u64, out: &mut PreparedPoly) {
         let mut k = 0;
         while k < N {
-            row[k][col] = caddq(plantard(self.c[k], m_plantard)) as u32;
+            out[k] = caddq(plantard(self.c[k], m_plantard)) as u32;
             k += 1;
         }
     }
 
     /// One row of `Â∘ẑ − ĉ∘t̂1` from its prepared row, reduced once:
-    /// `self[k] ≡ (Σ_j row[k][j]·z[j][k] − c[k]·row[k][4]) · (−2^-64)`, in
+    /// `self[k] ≡ (Σ_j row[j][k]·z[j][k] − c[k]·row[4][k]) · (−2^-64)`, in
     /// `[−(Q+1)/2, Q/2)`.
     ///
     /// The reference reduces each product; reduction is linear modulo Q, so
@@ -202,12 +202,11 @@ impl Poly {
     pub const fn row_lazy(&mut self, row: &PreparedRow, z: [&Poly; 4], c: &Poly) {
         #[inline(always)]
         const fn at(row: &PreparedRow, z: [&Poly; 4], c: &Poly, k: usize) -> i64 {
-            let r = &row[k];
-            let acc = r[0] as i64 * z[0].c[k]
-                + r[1] as i64 * z[1].c[k]
-                + r[2] as i64 * z[2].c[k]
-                + r[3] as i64 * z[3].c[k]
-                - c.c[k] * r[4] as i64;
+            let acc = row[0][k] as i64 * z[0].c[k]
+                + row[1][k] as i64 * z[1].c[k]
+                + row[2][k] as i64 * z[2].c[k]
+                + row[3][k] as i64 * z[3].c[k]
+                - c.c[k] * row[4][k] as i64;
             plantard(acc, QINV64)
         }
         let mut k = 0;

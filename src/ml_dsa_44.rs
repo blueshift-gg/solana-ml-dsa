@@ -42,25 +42,28 @@ pub struct Signature([u8; SIGNATURE_LEN]);
 /// final pass. `−f · (−2^-64) = 2^-32 · f · 2^-32`, and the transform is
 /// linear, so the row is the reference's `w` modulo Q.
 ///
-/// Row `i` is stored coefficient-major, `rows[i][k] = (Â_i0[k], …, Â_i3[k],
-/// t̂1_i[k])`, so a row's five operands at one coefficient are read
-/// through one pointer.
+/// Row `i` is stored one polynomial after another, `rows[i] = (Â_i0, …,
+/// Â_i3, t̂1_i)`, so the key can be built, and copied, a polynomial at a
+/// time ([`VerifyingKey::prepare_poly_into`]).
 #[repr(C)]
 pub struct PreparedVerifyingKey<const TURBO: bool = false> {
-    /// `−f · (Â_i0, Â_i1, Â_i2, Â_i3, NTT(t1_i · 2^d))[k]`, standard
+    /// `−f · (Â_i0, Â_i1, Â_i2, Â_i3, NTT(t1_i · 2^d))`, standard
     /// representatives.
     #[doc(hidden)]
     pub(crate) rows: [PreparedRow; K],
     tr: [u8; TRBYTES],
 }
 
-/// One prepared row: five operands at each of 256 coefficients.
-pub type PreparedRow = [[u32; L + 1]; N];
+/// One prepared polynomial: 256 coefficients, 1,024 bytes.
+pub type PreparedPoly = [u32; N];
+
+/// One prepared row: the four matrix polynomials, then t1's.
+pub type PreparedRow = [PreparedPoly; L + 1];
 
 const PREPARED_KEY_LEN: usize = core::mem::size_of::<PreparedVerifyingKey>();
 
 impl<const TURBO: bool> PreparedVerifyingKey<TURBO> {
-    /// Operands per coefficient: the four matrix columns and t1.
+    /// Polynomials per row: the four matrix columns and t1.
     pub const ROW: usize = L + 1;
 
     /// Decode an owned cache on a host, checking its coefficient representation.
@@ -96,7 +99,7 @@ impl<const TURBO: bool> PreparedVerifyingKey<TURBO> {
 
     /// The all-zero value to [`VerifyingKey::prepare_into`].
     pub const ZERO: Self = Self {
-        rows: [[[0; L + 1]; N]; K],
+        rows: [[[0; N]; L + 1]; K],
         tr: [0; TRBYTES],
     };
 
@@ -128,23 +131,31 @@ impl<const TURBO: bool> PreparedVerifyingKey<TURBO> {
         out.tr = pk.public_key_hash();
     }
 
-    /// Row `i` of the prepared form: `Â_i0, …, Â_i3` from `ExpandA(ρ)` and
-    /// `NTT(t1_i · 2^d)`, scaled by `−f`. One polynomial lives in this
-    /// frame, so an account can be filled a row at a time as it grows.
+    /// Row `i` of the prepared form, a polynomial at a time.
     const fn prepare_row(pk: &VerifyingKey<TURBO>, i: usize, row: &mut PreparedRow) {
-        let (rho, t1_bytes) = pk.0.split_at(SEEDBYTES);
-        let mut p = Poly::ZERO;
         let mut j = 0;
-        while j < L {
-            p.uniform::<TURBO>(rho, ((i << 8) + j) as u16);
-            p.freeze_scaled_into(NEG_F_PLANTARD, row, j);
+        while j <= L {
+            Self::prepare_poly(pk, i, j, &mut row[j]);
             j += 1;
         }
-        let (_, rest) = t1_bytes.split_at(i * POLYT1_PACKEDBYTES);
-        let (chunk, _) = rest.split_at(POLYT1_PACKEDBYTES);
-        p.t1_unpack_shifted(chunk);
-        p.ntt();
-        p.freeze_scaled_into(NEG_F_PLANTARD, row, L);
+    }
+
+    /// Polynomial `j` of row `i` of the prepared form: `Â_ij` from
+    /// `ExpandA(ρ)` for `j < L`, `NTT(t1_i · 2^d)` for `j = L`, scaled by
+    /// `−f`. One polynomial lives in this frame, so a key can be built
+    /// 1,024 bytes at a time.
+    const fn prepare_poly(pk: &VerifyingKey<TURBO>, i: usize, j: usize, out: &mut PreparedPoly) {
+        let (rho, t1_bytes) = pk.0.split_at(SEEDBYTES);
+        let mut p = Poly::ZERO;
+        if j < L {
+            p.uniform::<TURBO>(rho, ((i << 8) + j) as u16);
+        } else {
+            let (_, rest) = t1_bytes.split_at(i * POLYT1_PACKEDBYTES);
+            let (chunk, _) = rest.split_at(POLYT1_PACKEDBYTES);
+            p.t1_unpack_shifted(chunk);
+            p.ntt();
+        }
+        p.freeze_scaled_into(NEG_F_PLANTARD, out);
     }
 
     /// Borrows one row from account data, for
@@ -279,6 +290,21 @@ impl<const TURBO: bool> VerifyingKey<TURBO> {
             return Err(Error::InvalidRow);
         }
         PreparedVerifyingKey::<TURBO>::prepare_row(self, index, out);
+        Ok(())
+    }
+
+    /// Prepare one polynomial of one row: column `0..4` of the matrix, or
+    /// `4` for t1. An invalid index leaves the output unchanged.
+    pub const fn prepare_poly_into(
+        &self,
+        row: usize,
+        column: usize,
+        out: &mut PreparedPoly,
+    ) -> Result<(), Error> {
+        if row >= K || column > L {
+            return Err(Error::InvalidRow);
+        }
+        PreparedVerifyingKey::<TURBO>::prepare_poly(self, row, column, out);
         Ok(())
     }
 

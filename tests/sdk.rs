@@ -20,14 +20,28 @@ fn prepared_encoding_matches_shared_fixture() {
         Err(Error::InvalidEncoding)
     ));
 
+    // A row is its five polynomials, one after another: built whole or a
+    // polynomial at a time, it is the same bytes.
     for index in 0..4 {
-        let mut row = [[0u32; 5]; 256];
+        let mut row = [[0u32; 256]; 5];
         key().prepare_row_into(index, &mut row).unwrap();
         assert_eq!(Some(&row), prepared.row(index));
+        for (column, expected) in row.iter().enumerate() {
+            let mut poly = [0u32; 256];
+            key().prepare_poly_into(index, column, &mut poly).unwrap();
+            assert_eq!(&poly, expected);
+        }
     }
-    let mut row = [[7u32; 5]; 256];
+    let mut row = [[7u32; 256]; 5];
     assert_eq!(key().prepare_row_into(4, &mut row), Err(Error::InvalidRow));
-    assert_eq!(row, [[7; 5]; 256]);
+    assert_eq!(row, [[7; 256]; 5]);
+    for (index, column) in [(4, 0), (0, 5)] {
+        assert_eq!(
+            key().prepare_poly_into(index, column, &mut row[0]),
+            Err(Error::InvalidRow)
+        );
+        assert_eq!(row[0], [7; 256]);
+    }
 }
 
 #[test]
