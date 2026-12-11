@@ -25,7 +25,7 @@ fn verify_test_vectors() {
     let mut seen = [0usize; 2];
     let mut wrong_length = 0;
     for group in groups() {
-        let key = VerifyingKey::<false>::from_slice(&unhex(group["publicKey"].as_str().unwrap()));
+        let key = VerifyingKey::<false>::try_from(&unhex(group["publicKey"].as_str().unwrap())[..]);
         let prepared = key.as_ref().ok().map(VerifyingKey::prepare);
         for case in group["tests"].as_array().unwrap() {
             let expected = match case["result"].as_str().unwrap() {
@@ -40,7 +40,7 @@ fn verify_test_vectors() {
             let (Ok(key), Some(prepared), Ok(sig)) = (
                 &key,
                 &prepared,
-                Signature::from_slice(&unhex(case["sig"].as_str().unwrap())),
+                Signature::try_from(&unhex(case["sig"].as_str().unwrap())[..]),
             ) else {
                 assert!(!expected, "tcId {}: {}", case["tcId"], case["comment"]);
                 wrong_length += 1;
@@ -67,6 +67,6 @@ fn verify_test_vectors() {
     assert_eq!(seen, [103, 77], "103 invalid and 77 valid cases");
     assert_eq!(
         wrong_length, 7,
-        "keys and signatures of the wrong length, rejected by `from_slice`"
+        "keys and signatures of the wrong length, rejected by `try_from`"
     );
 }

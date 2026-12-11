@@ -2394,7 +2394,7 @@ dependencies = [
 
 [[package]]
 name = "solana-ml-dsa"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fips204",
  "pqcrypto-mldsa",

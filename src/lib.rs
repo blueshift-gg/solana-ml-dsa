@@ -25,8 +25,8 @@ pub enum Error {
     InvalidEncoding,
     /// Prepared storage must be aligned to four bytes.
     InvalidAlignment,
-    /// A prepared row index must be in `0..4`, a column in `0..=4`.
-    InvalidRow,
+    /// A prepared polynomial index must be in `0..20`.
+    InvalidIndex,
     /// The signature does not verify under the key, or is malformed.
     InvalidSignature,
 }
@@ -38,7 +38,7 @@ impl core::fmt::Display for Error {
             Self::InvalidLength => "invalid byte length",
             Self::InvalidEncoding => "noncanonical prepared coefficient",
             Self::InvalidAlignment => "prepared storage must be four-byte aligned",
-            Self::InvalidRow => "prepared row or column index out of range",
+            Self::InvalidIndex => "prepared polynomial index out of range",
             Self::InvalidSignature => "invalid signature",
         })
     }

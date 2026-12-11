@@ -10,7 +10,7 @@ extern crate std;
 use std::{vec, vec::Vec};
 
 use crate::codec;
-use crate::ml_dsa_44::PreparedVerifyingKey;
+use crate::ml_dsa_44::PreparedPoly;
 use crate::params::{BETA, GAMMA1, GAMMA2, K, L, N, Q, TAU};
 use crate::poly::Poly;
 
@@ -162,12 +162,12 @@ fn optimised_row(
     bits: &[u64; 4],
 ) -> [u8; 192] {
     let scale = |v: i128| modq(v * -F) as u32;
-    let mut row = [[0u32; N]; PreparedVerifyingKey::<false>::ROW];
+    let mut row = [PreparedPoly::ZERO; L + 1];
     for k in 0..N {
         for j in 0..L {
-            row[j][k] = scale(a[j][k]);
+            row[j].0[k] = scale(a[j][k]);
         }
-        row[L][k] = scale(t[k]);
+        row[L].0[k] = scale(t[k]);
     }
     let mut z_hat = [Poly::ZERO; L];
     for j in 0..L {

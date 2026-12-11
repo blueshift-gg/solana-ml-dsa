@@ -14,7 +14,7 @@ ML-DSA-44 signature verification for Solana programs ([FIPS 204](https://doi.org
 
 ```toml
 [dependencies]
-solana-ml-dsa = "0.1.0"
+solana-ml-dsa = "0.2.0"
 ```
 
 ```rust
@@ -53,6 +53,22 @@ fn prepare(key: &[u8], storage: &mut [u8]) -> Result<(), Error> {
 Storage must be `PreparedVerifyingKey::<false>::BYTE_LEN` bytes and four-byte aligned.
 Only use prepared bytes initialized by your program for the intended key.
 
+The prepared key is 20 polynomials of 1,024 bytes, one after another, then the
+64-byte public-key hash at `PUBLIC_KEY_HASH_OFFSET`. Row `i` of the matrix is
+polynomials `5i..5i + 4`, and `5i + 4` is its `t1` polynomial. When one
+instruction cannot prepare or carry the whole key, build it a polynomial at a
+time:
+
+```rust
+use solana_ml_dsa::ml_dsa_44::{Error, PreparedPoly, VerifyingKey};
+
+fn prepare_one(key: &[u8], index: usize, out: &mut PreparedPoly) -> Result<(), Error> {
+    VerifyingKey::<false>::ref_from_bytes(key)?.prepare_poly_into(index, out)
+}
+```
+
+`PreparedPoly::as_bytes` is the polynomial as the prepared key stores it.
+
 The [example program](https://github.com/blueshift-gg/solana-ml-dsa/blob/main/program/src/lib.rs) registers a key and verifies signatures
 from its account. Its [test](https://github.com/blueshift-gg/solana-ml-dsa/blob/main/program/tests/registration.rs) shows account creation
 and registration in one transaction.
@@ -65,9 +81,11 @@ Measured on SBPF v3; [benchmarks](https://github.com/blueshift-gg/solana-ml-dsa/
 
 | Operation | SHAKE CU | TurboSHAKE CU |
 |---|---:|---:|
-| Prepare a key | 1,089,630 | 667,260 |
-| Verify with a prepared key | 261,344 | 219,199 |
-| Verify with a compact key | 1,330,684 | 866,158 |
+| Prepare a key | 1,086,923 | 664,553 |
+| Prepare one matrix polynomial | 57,405 | 33,991 |
+| Prepare one `t1` polynomial | 16,972 | 16,970 |
+| Verify with a prepared key | 261,320 | 219,177 |
+| Verify with a compact key | 1,328,354 | 863,909 |
 
 ## Tests
 
@@ -80,6 +98,22 @@ cargo test -p solana-ml-dsa-example --test registration
 ```
 
 SBPF tests use `cargo-build-sbf 4.2.0`. Not independently audited.
+
+## Changes in 0.2.0
+
+Breaking:
+
+- A prepared key stores its polynomials one after another instead of
+  coefficient by coefficient. Bytes prepared by 0.1.0 do not verify; prepare
+  them again. Public keys and signatures are FIPS 204's, unchanged.
+- `VerifyingKey::prepare_poly_into` and `PreparedPoly` replace the row calls:
+  `prepare_row_into`, `PreparedVerifyingKey::{row, borrow_row_mut, ROW_BYTE_LEN}`
+  and `PreparedRow` are removed.
+- `Error::InvalidRow` is `Error::InvalidIndex`.
+- One way to convert a key or signature: `from_bytes`, `ref_from_bytes`,
+  `as_bytes`, `TryFrom<&[u8]>` and `AsRef<[u8]>`. Removed: `from_slice`,
+  `to_bytes`, `into_bytes`, `From<Signature> for [u8; 2420]`, and
+  `PreparedVerifyingKey::{from_slice, to_bytes}`.
 
 ## License
 

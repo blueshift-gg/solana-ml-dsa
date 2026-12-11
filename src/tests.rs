@@ -1,7 +1,7 @@
 //! Defining properties of every transcribed or derived constant, and the
 //! reference arithmetic each departure from PQClean is pinned against.
 
-use crate::ml_dsa_44::PreparedVerifyingKey;
+use crate::ml_dsa_44::{PreparedPoly, PreparedVerifyingKey};
 use crate::ntt::{PLANTARD, ZETAS};
 use crate::params::*;
 use crate::reduce::{QINV64, plantard};
@@ -444,32 +444,12 @@ fn table_scaling_constant_multiplies_by_minus_f() {
     }
 }
 
-/// A row borrowed from bytes is exactly one row, at a 4-byte boundary.
+/// The prepared key is its 20 polynomials, then `tr`.
 #[test]
-fn row_from_bytes_checks_length_and_alignment() {
-    let mut buf = [0u8; PreparedVerifyingKey::<false>::ROW_BYTE_LEN + 8];
-    let aligned = (buf.as_ptr() as usize).next_multiple_of(4) - buf.as_ptr() as usize;
-    assert!(
-        PreparedVerifyingKey::<false>::borrow_row_mut(
-            &mut buf[aligned..aligned + PreparedVerifyingKey::<false>::ROW_BYTE_LEN]
-        )
-        .is_ok()
-    );
-    assert!(
-        PreparedVerifyingKey::<false>::borrow_row_mut(
-            &mut buf[aligned + 1..aligned + 1 + PreparedVerifyingKey::<false>::ROW_BYTE_LEN]
-        )
-        .is_err()
-    );
-    assert!(
-        PreparedVerifyingKey::<false>::borrow_row_mut(
-            &mut buf[aligned..aligned + PreparedVerifyingKey::<false>::ROW_BYTE_LEN - 4]
-        )
-        .is_err()
-    );
+fn prepared_key_is_its_polynomials_then_the_hash() {
     assert_eq!(
-        K * PreparedVerifyingKey::<false>::ROW_BYTE_LEN + TRBYTES,
-        PreparedVerifyingKey::<false>::BYTE_LEN
+        K * (L + 1) * size_of::<PreparedPoly>(),
+        PreparedVerifyingKey::<false>::PUBLIC_KEY_HASH_OFFSET
     );
     assert_eq!(
         PreparedVerifyingKey::<false>::PUBLIC_KEY_HASH_OFFSET + TRBYTES,

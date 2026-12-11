@@ -77,7 +77,7 @@ fn registration<const TURBO: bool>(
     let public_key = VerifyingKey::<TURBO>::from_bytes(&public_key);
     let message = [7; 32];
     let mut data = vec![if TURBO { 2 } else { 0 }];
-    data.extend_from_slice(&public_key.to_bytes());
+    data.extend_from_slice(public_key.as_bytes());
     let register = Instruction::new_with_bytes(program, &data, vec![AccountMeta::new(key, true)]);
     let instructions = [
         create_account(

@@ -1,5 +1,7 @@
 use sha3::digest::{ExtendableOutput, Update, XofReader};
-use solana_ml_dsa::ml_dsa_44::{Error, PreparedVerifyingKey, Signature, VerifyingKey};
+use solana_ml_dsa::ml_dsa_44::{
+    Error, PreparedPoly, PreparedVerifyingKey, Signature, VerifyingKey,
+};
 
 // Generated independently by the patched Noble signer in fixtures/turbo.mjs.
 const PUBLIC_KEY: &[u8; 1312] = include_bytes!("fixtures/turbo.pk");
@@ -51,10 +53,10 @@ fn noble_signature_verifies_through_every_key_path() {
         borrowed.verify_with_context(MESSAGE, CONTEXT, &signature),
         Ok(())
     );
-    for i in 0..4 {
-        let mut row = [[0; 256]; 5];
-        key.prepare_row_into(i, &mut row).unwrap();
-        assert_eq!(prepared.row(i), Some(&row));
+    let mut poly = PreparedPoly::ZERO;
+    for (index, expected) in prepared.as_bytes().chunks(1024).take(20).enumerate() {
+        key.prepare_poly_into(index, &mut poly).unwrap();
+        assert_eq!(poly.as_bytes().as_slice(), expected);
     }
 }
 
