@@ -124,9 +124,11 @@ impl<const TURBO: bool> PreparedVerifyingKey<TURBO> {
     /// Borrows a prepared key from account data. Returns an error if the length is
     /// not [`BYTE_LEN`](Self::BYTE_LEN) or the start is not 4-byte aligned.
     ///
-    /// This checks the memory layout only. The caller must ensure these
-    /// bytes came from [`VerifyingKey::prepare_into`] with the same `TURBO`
-    /// choice, and authenticate the account's ownership and initialization.
+    /// Any bytes of that shape are a key: a word at or above `Q` acts as its
+    /// residue and stays within the arithmetic's range. Which key they are is
+    /// the caller's to bind, as with a public key: the bytes
+    /// [`VerifyingKey::prepare_into`] wrote, with the same `TURBO` choice, in
+    /// an account only the caller's program writes.
     #[allow(unsafe_code)]
     pub fn ref_from_bytes(bytes: &[u8]) -> Result<&PreparedVerifyingKey<TURBO>, Error> {
         if bytes.len() != Self::BYTE_LEN {

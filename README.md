@@ -51,7 +51,10 @@ fn prepare(key: &[u8], storage: &mut [u8]) -> Result<(), Error> {
 ```
 
 Storage must be `PreparedVerifyingKey::<false>::BYTE_LEN` bytes and four-byte aligned.
-Only use prepared bytes initialized by your program for the intended key.
+Any bytes of that length are a key: a word at or above `Q` acts as its residue,
+and no value leaves the arithmetic's range (machine-checked in `src/tests.rs`).
+Which key they are is the caller's to bind, as with a public key: store what
+`prepare_into` wrote.
 
 The prepared key is 20 polynomials of 1,024 bytes, one after another, then the
 64-byte public-key hash at `PUBLIC_KEY_HASH_OFFSET`. Row `i` of the matrix is
