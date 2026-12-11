@@ -269,15 +269,24 @@ fn invntt_reference(a: &mut [i64; N]) {
 
 /// The unrolled transforms agree with the looped reference (FIPS 204
 /// Algorithms 41 and 42) coefficient by coefficient modulo Q, and their
-/// outputs respect the bounds the verifier relies on.
+/// outputs respect the bounds the verifier relies on. Both are linear
+/// modulo Q, so agreeing on the 256 unit inputs is agreeing on every input;
+/// the random inputs then exercise the bounds.
 #[test]
 fn unrolled_transforms_are_congruent_to_the_reference_loops() {
     let mut x = 0x9e37_79b9_7f4a_7c15u64;
-    for _ in 0..200 {
+    for i in 0..N + 200 {
+        let unit = |a: &mut [i64; N]| {
+            if i < N {
+                *a = [0; N];
+                a[i] = 1;
+            }
+        };
         let mut a = [0i64; N];
         for v in a.iter_mut() {
             *v = (xorshift(&mut x) % (2 * GAMMA1 as u64)) as i64 - GAMMA1;
         }
+        unit(&mut a);
         let mut u = a;
         let mut r = a;
         crate::ntt::ntt(&mut u);
@@ -291,6 +300,7 @@ fn unrolled_transforms_are_congruent_to_the_reference_loops() {
         for v in a.iter_mut() {
             *v = (xorshift(&mut x) % (2 * Q as u64 - 1)) as i64 - (Q - 1);
         }
+        unit(&mut a);
         let mut u = a;
         let mut r = a;
         crate::ntt::invntt(&mut u);
