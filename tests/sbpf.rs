@@ -561,6 +561,26 @@ fn prepare_into_heap() {
     black_box(key.public_key_hash());
 }
 
+/// What a program does: prepare the key into its storage once, then borrow
+/// those bytes and verify from them.
+#[svm_test]
+fn verify_from_prepared_bytes() {
+    const HEAP: *mut u8 = 0x3_0000_0000 as *mut u8;
+    // SAFETY: as in `prepare_into_heap`.
+    let bytes =
+        unsafe { core::slice::from_raw_parts_mut(HEAP, PreparedVerifyingKey::<false>::BYTE_LEN) };
+    VerifyingKey::<false>::from_bytes(&PUBLIC_KEY)
+        .prepare_into(PreparedVerifyingKey::<false>::mut_from_bytes(bytes).unwrap());
+    let out = PreparedVerifyingKey::<false>::ref_from_bytes(black_box(bytes))
+        .unwrap()
+        .verify_with_context(
+            black_box(&MESSAGE),
+            black_box(&CONTEXT),
+            Signature::ref_from_bytes(black_box(&SIGNATURE)).unwrap(),
+        );
+    assert!(out.is_ok());
+}
+
 /// Verification from the 1,312-byte public key alone, expanding the matrix
 /// during verification: the single-transaction path.
 #[svm_test]

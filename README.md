@@ -72,11 +72,8 @@ fn prepare_one(key: &[u8], index: usize, out: &mut PreparedPoly) -> Result<(), E
 
 `PreparedPoly::as_bytes` is the polynomial as the prepared key stores it.
 
-The [example program](https://github.com/blueshift-gg/solana-ml-dsa/blob/main/program/src/lib.rs) registers a key and verifies signatures
-from its account. Its [test](https://github.com/blueshift-gg/solana-ml-dsa/blob/main/program/tests/registration.rs) shows account creation
-and registration in one transaction.
-Tags `0`/`1` create and verify with SHAKE; `2`/`3` use TurboSHAKE. The account
-header binds the mode at creation.
+The [on-chain tests](https://github.com/blueshift-gg/solana-ml-dsa/blob/main/tests/sbpf.rs) prepare a key into a program's storage and verify
+from those bytes.
 
 ## Compute units
 
@@ -96,8 +93,6 @@ Measured on SBPF v3; [benchmarks](https://github.com/blueshift-gg/solana-ml-dsa/
 cargo test --release --lib --test acvp --test oracle --test campaign --test sdk --test turbo
 cargo test --doc
 cargo test --test sbpf -- --nocapture --test-threads=1
-cargo build-sbf --arch v3 --manifest-path program/Cargo.toml
-cargo test -p solana-ml-dsa-example --test registration
 ```
 
 SBPF tests use `cargo-build-sbf 4.2.0`. Not independently audited.

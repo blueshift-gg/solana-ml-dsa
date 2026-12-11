@@ -2387,9 +2387,7 @@ dependencies = [
  "solana-instruction",
  "solana-sanitize",
  "solana-sdk-ids",
- "solana-short-vec",
  "solana-transaction-error",
- "wincode",
 ]
 
 [[package]]
@@ -2404,24 +2402,6 @@ dependencies = [
  "sha3",
  "solana-shake",
  "svm-unit-test",
-]
-
-[[package]]
-name = "solana-ml-dsa-example"
-version = "0.1.0"
-dependencies = [
- "fips204",
- "mollusk-svm",
- "solana-account",
- "solana-account-info",
- "solana-address",
- "solana-instruction",
- "solana-message",
- "solana-ml-dsa",
- "solana-program-entrypoint",
- "solana-program-error",
- "solana-pubkey",
- "solana-system-interface",
 ]
 
 [[package]]
@@ -2684,15 +2664,6 @@ name = "solana-shake"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "01afca2d63fff9bb19b61ee09ecc0a7a570b949aee24544d4dc4301a78887d06"
-
-[[package]]
-name = "solana-short-vec"
-version = "3.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7d8250a4495aad49ad20556a607da53bdcb20de78da10b65afbf918b7f1de647"
-dependencies = [
- "wincode",
-]
 
 [[package]]
 name = "solana-signature"
