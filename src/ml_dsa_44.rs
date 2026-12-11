@@ -58,6 +58,14 @@ const _: () = assert!(size_of::<Signature>() == SIGNATURE_LEN && align_of::<Sign
 /// The 20 polynomials are stored one after another, row by row, `(Â_i0, …,
 /// Â_i3, t̂1_i)` for each row `i`, then `tr`; so the key can be built, and
 /// copied, a polynomial at a time ([`VerifyingKey::prepare_poly_into`]).
+///
+/// A key built that way is a key only once all 20 polynomials and `tr` are
+/// written, and the caller must keep it from verifying anything until then.
+/// Unwritten polynomials read as zero, and with every `t̂1` zero the
+/// signature with `z = 0` and no hints verifies for any message: `w` is
+/// zero, so `c̃` depends on the message alone. The same holds for any
+/// polynomial the caller lets someone else choose: bind every written byte
+/// to the public key it was prepared from.
 #[repr(C)]
 pub struct PreparedVerifyingKey<const TURBO: bool = false> {
     /// `−f · (Â_i0, Â_i1, Â_i2, Â_i3, NTT(t1_i · 2^d))`, standard
@@ -321,7 +329,8 @@ impl<const TURBO: bool> VerifyingKey<TURBO> {
     /// for `j = 4`, scaled by `−f`. One polynomial lives in this frame, so a
     /// key can be built 1,024 bytes at a time: `#[inline(never)]` keeps it
     /// out of a caller's frame that holds the output. An invalid index
-    /// leaves the output unchanged.
+    /// leaves the output unchanged. A key built this way verifies nothing
+    /// until it is whole: see [`PreparedVerifyingKey`].
     #[inline(never)]
     pub const fn prepare_poly_into(
         &self,
