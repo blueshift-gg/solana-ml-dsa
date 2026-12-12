@@ -10,7 +10,7 @@ extern crate std;
 use std::{vec, vec::Vec};
 
 use crate::codec;
-use crate::ml_dsa_44::PreparedVerifyingKey;
+use crate::ml_dsa_44::PreparedPoly;
 use crate::params::{BETA, GAMMA1, GAMMA2, K, L, N, Q, TAU};
 use crate::poly::Poly;
 
@@ -160,14 +160,23 @@ fn optimised_row(
     c: &[i128; N],
     t: &[i128; N],
     bits: &[u64; 4],
+    lift: bool,
 ) -> [u8; 192] {
-    let scale = |v: i128| modq(v * -F) as u32;
-    let mut row = [[0u32; PreparedVerifyingKey::<false>::ROW]; N];
+    // Lifted, a word is the largest 32-bit value with the same residue.
+    let scale = |v: i128| {
+        let r = modq(v * -F) as u32;
+        r + if lift {
+            (u32::MAX - r) / Q as u32 * Q as u32
+        } else {
+            0
+        }
+    };
+    let mut row = [PreparedPoly::ZERO; L + 1];
     for k in 0..N {
         for j in 0..L {
-            row[k][j] = scale(a[j][k]);
+            row[j].0[k] = scale(a[j][k]);
         }
-        row[k][L] = scale(t[k]);
+        row[L].0[k] = scale(t[k]);
     }
     let mut z_hat = [Poly::ZERO; L];
     for j in 0..L {
@@ -203,7 +212,12 @@ fn pack_z(z: &[i128; N]) -> [u8; 576] {
     out
 }
 
-fn random_case(rng: &mut Rng, z_bound: i128, extreme_tables: bool) -> ([u8; 192], [u8; 192]) {
+fn random_case(
+    rng: &mut Rng,
+    z_bound: i128,
+    extreme_tables: bool,
+    lift: bool,
+) -> ([u8; 192], [u8; 192]) {
     let a: [[i128; N]; L] = core::array::from_fn(|_| {
         core::array::from_fn(|_| {
             if extreme_tables {
@@ -244,7 +258,7 @@ fn random_case(rng: &mut Rng, z_bound: i128, extreme_tables: bool) -> ([u8; 192]
     let z_packed: [[u8; 576]; L] = core::array::from_fn(|j| pack_z(&z[j]));
     (
         reference_row(&a, &z, &c, &t, &bits),
-        optimised_row(&a, &z_packed, &c, &t, &bits),
+        optimised_row(&a, &z_packed, &c, &t, &bits, lift),
     )
 }
 
@@ -252,7 +266,8 @@ fn random_case(rng: &mut Rng, z_bound: i128, extreme_tables: bool) -> ([u8; 192]
 fn random_rows_match_exact_arithmetic() {
     let mut rng = Rng(0x6a09_e667_f3bc_c908);
     for i in 0..40 {
-        let (reference, ours) = random_case(&mut rng, GAMMA1 as i128 - BETA as i128 - 1, false);
+        let (reference, ours) =
+            random_case(&mut rng, GAMMA1 as i128 - BETA as i128 - 1, false, false);
         assert_eq!(reference, ours, "case {i}");
     }
 }
@@ -263,11 +278,17 @@ fn boundary_rows_match_exact_arithmetic() {
     // z at the largest magnitude the encoding carries, tables at Q − 1:
     // every bound in the crate's arithmetic is exercised at its edge.
     for i in 0..8 {
-        let (reference, ours) = random_case(&mut rng, GAMMA1 as i128, true);
+        let (reference, ours) = random_case(&mut rng, GAMMA1 as i128, true, false);
         assert_eq!(reference, ours, "extreme case {i}");
     }
+    // Prepared words above Q, up to the top of 32 bits, act as their
+    // residues: any stored bytes are some key, never undefined arithmetic.
+    for extreme in [false, true] {
+        let (reference, ours) = random_case(&mut rng, GAMMA1 as i128, extreme, true);
+        assert_eq!(reference, ours, "lifted, extreme tables: {extreme}");
+    }
     // z = 0: the row is −c ∘ t alone.
-    let (reference, ours) = random_case(&mut rng, 0, false);
+    let (reference, ours) = random_case(&mut rng, 0, false, false);
     assert_eq!(reference, ours, "zero z");
 }
 
@@ -301,11 +322,12 @@ fn hint_bitmap_matches_the_encoding() {
 fn exact_oracle_campaign() {
     let mut rng = Rng(0x3c6e_f372_fe94_f82b);
     for i in 0..20_000 {
-        let (reference, ours) = random_case(&mut rng, GAMMA1 as i128 - BETA as i128 - 1, false);
+        let (reference, ours) =
+            random_case(&mut rng, GAMMA1 as i128 - BETA as i128 - 1, false, false);
         assert_eq!(reference, ours, "random case {i}");
     }
     for i in 0..2_000 {
-        let (reference, ours) = random_case(&mut rng, GAMMA1 as i128, true);
+        let (reference, ours) = random_case(&mut rng, GAMMA1 as i128, true, false);
         assert_eq!(reference, ours, "extreme case {i}");
     }
 }

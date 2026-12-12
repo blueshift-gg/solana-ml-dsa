@@ -92,7 +92,7 @@ fn rejects_every_single_bit_flip_the_reference_rejects() {
     let msg = rng.bytes(200);
     let sig = sign(&sk, &ctx, &msg);
     let key = prepared(&pk);
-    let reference = ml_dsa_44::PublicKey::try_from_bytes(pk.to_bytes()).unwrap();
+    let reference = ml_dsa_44::PublicKey::try_from_bytes(*pk.as_bytes()).unwrap();
 
     // Signature: one flip in each region (c̃, each z polynomial, hint
     // indices, hint counts) plus random positions.
@@ -101,7 +101,7 @@ fn rejects_every_single_bit_flip_the_reference_rejects() {
         positions.push(rng.below(SIGNATURE_LEN));
     }
     for pos in positions {
-        let mut bytes = sig.to_bytes();
+        let mut bytes = *sig.as_bytes();
         bytes[pos] ^= 1 << rng.below(8);
         let ours = key
             .verify_with_context(&msg, &ctx, &Signature::from_bytes(&bytes))
@@ -118,7 +118,7 @@ fn rejects_every_single_bit_flip_the_reference_rejects() {
             Err(Error::InvalidSignature),
             "message byte {pos}"
         );
-        assert!(!reference.verify(&m, &sig.to_bytes(), &ctx));
+        assert!(!reference.verify(&m, sig.as_bytes(), &ctx));
     }
     let mut c = ctx.clone();
     c[3] ^= 1;
@@ -131,7 +131,7 @@ fn rejects_every_single_bit_flip_the_reference_rejects() {
             .is_err()
     );
     // A key with one flipped bit is a different key.
-    let mut k = pk.to_bytes();
+    let mut k = *pk.as_bytes();
     k[40] ^= 1;
     assert_eq!(
         prepared(&VerifyingKey::<false>::from_bytes(&k)).verify_with_context(&msg, &ctx, &sig),
@@ -165,14 +165,14 @@ fn rejects_malformed_hint_encodings() {
     let mut sig = sign(&sk, ctx, msg);
     let mut counts = [0u8; 4];
     loop {
-        counts.copy_from_slice(&sig.to_bytes()[SIGNATURE_LEN - 4..]);
+        counts.copy_from_slice(&sig.as_bytes()[SIGNATURE_LEN - 4..]);
         if counts[0] >= 2 && counts[3] < 80 {
             break;
         }
         sig = sign(&sk, ctx, msg);
     }
     assert_eq!(key.verify_with_context(msg, ctx, &sig), Ok(()));
-    let hints: [u8; 84] = sig.to_bytes()[SIGNATURE_LEN - 84..].try_into().unwrap();
+    let hints: [u8; 84] = sig.as_bytes()[SIGNATURE_LEN - 84..].try_into().unwrap();
     let mut lists: [Vec<u8>; 4] = Default::default();
     let mut k = 0usize;
     for i in 0..4 {
@@ -186,7 +186,7 @@ fn rejects_malformed_hint_encodings() {
     );
 
     let with_hints = |h: [u8; 84]| {
-        let mut bytes = sig.to_bytes();
+        let mut bytes = *sig.as_bytes();
         bytes[SIGNATURE_LEN - 84..].copy_from_slice(&h);
         key.verify_with_context(msg, ctx, &Signature::from_bytes(&bytes))
     };

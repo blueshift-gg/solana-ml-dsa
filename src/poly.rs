@@ -3,7 +3,7 @@
 //! writing in place, so preparation runs at compile time and no polynomial
 //! is returned by value into a frame. A polynomial is 2 KB.
 
-use crate::ml_dsa_44::PreparedRow;
+use crate::ml_dsa_44::PreparedPoly;
 use crate::ntt;
 use crate::params::{
     CTILDEBYTES, D, GAMMA1, N, POLYT1_PACKEDBYTES, POLYW1_PACKEDBYTES, POLYZ_PACKEDBYTES, Q, TAU,
@@ -126,8 +126,7 @@ impl Poly {
     }
 
     /// `t1 · 2^d` from 10-bit fields (the shift folded into the unpack).
-    pub const fn t1_unpack_shifted(&mut self, a: &[u8]) {
-        debug_assert!(a.len() == POLYT1_PACKEDBYTES);
+    pub const fn t1_unpack_shifted(&mut self, a: &[u8; POLYT1_PACKEDBYTES]) {
         let mut i = 0;
         while i < N / 4 {
             let b = 5 * i;
@@ -146,18 +145,14 @@ impl Poly {
     /// `z` from 18-bit little-endian fields (four per nine bytes, at bit
     /// offsets 0, 18, 36, 54), mapped to `γ1 − field`; returns true if some
     /// coefficient has absolute value `≥ bound` (the reference's `chknorm`).
-    pub const fn z_unpack(&mut self, a: &[u8], bound: i64) -> bool {
-        debug_assert!(a.len() == POLYZ_PACKEDBYTES);
+    pub const fn z_unpack(&mut self, a: &[u8; POLYZ_PACKEDBYTES], bound: i64) -> bool {
+        let (fields, _) = a.as_chunks::<9>();
         let mut bad = false;
-        let mut rest = a;
         let mut i = 0;
         while i < N / 4 {
-            let Some((eight, tail)) = rest.split_first_chunk::<8>() else {
-                break;
-            };
-            let lo = u64::from_le_bytes(*eight);
-            let hi = tail[0] as u64;
-            rest = tail.split_at(1).1;
+            let [lo @ .., hi] = &fields[i];
+            let lo = u64::from_le_bytes(*lo);
+            let hi = *hi as u64;
             let c0 = GAMMA1 - (lo & 0x3FFFF) as i64;
             let c1 = GAMMA1 - ((lo >> 18) & 0x3FFFF) as i64;
             let c2 = GAMMA1 - ((lo >> 36) & 0x3FFFF) as i64;
@@ -175,23 +170,23 @@ impl Poly {
         bad
     }
 
-    /// Standard representatives of `c[k] · m`, written into column `col`
-    /// of a prepared row; `m_plantard` is [`plantard_constant`]`(m)`. A
+    /// Standard representatives of `c[k] · m`, written into a prepared
+    /// polynomial; `m_plantard` is [`plantard_constant`]`(m)`. A
     /// Plantard product rather than a `mod Q` of a 128-bit product: on
     /// SBPF a 128-bit division is a software routine, and registration
     /// does this 5,120 times. Inputs are the sampled matrix entries in
     /// `[0, Q)` or `NTT(t1 · 2^d)` outputs below `2^26`, within Plantard's
     /// `Q · 2^8`.
-    pub const fn freeze_scaled_into(&self, m_plantard: u64, row: &mut PreparedRow, col: usize) {
+    pub const fn freeze_scaled_into(&self, m_plantard: u64, out: &mut PreparedPoly) {
         let mut k = 0;
         while k < N {
-            row[k][col] = caddq(plantard(self.c[k], m_plantard)) as u32;
+            out.0[k] = caddq(plantard(self.c[k], m_plantard)) as u32;
             k += 1;
         }
     }
 
     /// One row of `Â∘ẑ − ĉ∘t̂1` from its prepared row, reduced once:
-    /// `self[k] ≡ (Σ_j row[k][j]·z[j][k] − c[k]·row[k][4]) · (−2^-64)`, in
+    /// `self[k] ≡ (Σ_j row[j][k]·z[j][k] − c[k]·row[4][k]) · (−2^-64)`, in
     /// `[−(Q+1)/2, Q/2)`.
     ///
     /// The reference reduces each product; reduction is linear modulo Q, so
@@ -199,15 +194,14 @@ impl Poly {
     /// tables absorb. `a` and `t` are standard representatives, `z` and `c`
     /// transform outputs below 2^27, so the sum is below 2^53, within the
     /// reduction's `Q^2 · 2^16`.
-    pub const fn row_lazy(&mut self, row: &PreparedRow, z: [&Poly; 4], c: &Poly) {
+    pub const fn row_lazy(&mut self, row: &[PreparedPoly; 5], z: [&Poly; 4], c: &Poly) {
         #[inline(always)]
-        const fn at(row: &PreparedRow, z: [&Poly; 4], c: &Poly, k: usize) -> i64 {
-            let r = &row[k];
-            let acc = r[0] as i64 * z[0].c[k]
-                + r[1] as i64 * z[1].c[k]
-                + r[2] as i64 * z[2].c[k]
-                + r[3] as i64 * z[3].c[k]
-                - c.c[k] * r[4] as i64;
+        const fn at(row: &[PreparedPoly; 5], z: [&Poly; 4], c: &Poly, k: usize) -> i64 {
+            let acc = row[0].0[k] as i64 * z[0].c[k]
+                + row[1].0[k] as i64 * z[1].c[k]
+                + row[2].0[k] as i64 * z[2].c[k]
+                + row[3].0[k] as i64 * z[3].c[k]
+                - c.c[k] * row[4].0[k] as i64;
             plantard(acc, QINV64)
         }
         let mut k = 0;

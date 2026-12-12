@@ -6,7 +6,7 @@
 //! cargo test --test sbpf -- --nocapture --test-threads=1
 //! ```
 use core::hint::black_box;
-use solana_ml_dsa::ml_dsa_44::{PreparedVerifyingKey, Signature, VerifyingKey};
+use solana_ml_dsa::ml_dsa_44::{PreparedPoly, PreparedVerifyingKey, Signature, VerifyingKey};
 use svm_unit_test::{ProgramError, svm_test};
 
 // fixture-begin
@@ -561,6 +561,26 @@ fn prepare_into_heap() {
     black_box(key.public_key_hash());
 }
 
+/// What a program does: prepare the key into its storage once, then borrow
+/// those bytes and verify from them.
+#[svm_test]
+fn verify_from_prepared_bytes() {
+    const HEAP: *mut u8 = 0x3_0000_0000 as *mut u8;
+    // SAFETY: as in `prepare_into_heap`.
+    let bytes =
+        unsafe { core::slice::from_raw_parts_mut(HEAP, PreparedVerifyingKey::<false>::BYTE_LEN) };
+    VerifyingKey::<false>::from_bytes(&PUBLIC_KEY)
+        .prepare_into(PreparedVerifyingKey::<false>::mut_from_bytes(bytes).unwrap());
+    let out = PreparedVerifyingKey::<false>::ref_from_bytes(black_box(bytes))
+        .unwrap()
+        .verify_with_context(
+            black_box(&MESSAGE),
+            black_box(&CONTEXT),
+            Signature::ref_from_bytes(black_box(&SIGNATURE)).unwrap(),
+        );
+    assert!(out.is_ok());
+}
+
 /// Verification from the 1,312-byte public key alone, expanding the matrix
 /// during verification: the single-transaction path.
 #[svm_test]
@@ -572,22 +592,6 @@ fn verify_with_key() {
     );
     assert!(out.is_ok());
     let _ = black_box(out);
-}
-
-/// One row of an on-chain registration: the unit an account grows by when
-/// the runtime's 10,240-byte step cannot hold the whole key.
-#[svm_test]
-fn prepare_row_into_heap() {
-    const HEAP: *mut u8 = 0x3_0000_0000 as *mut u8;
-    // SAFETY: as in `prepare_into_heap`; one row fits.
-    let bytes = unsafe {
-        core::slice::from_raw_parts_mut(HEAP, PreparedVerifyingKey::<false>::ROW_BYTE_LEN)
-    };
-    let row = PreparedVerifyingKey::<false>::borrow_row_mut(bytes).unwrap();
-    black_box(&VerifyingKey::<false>::from_bytes(&PUBLIC_KEY))
-        .prepare_row_into(black_box(1), row)
-        .unwrap();
-    black_box(row);
 }
 
 static TURBO_KEY: PreparedVerifyingKey<true> = {
@@ -631,4 +635,34 @@ fn prepare_into_heap_turbo() {
     let key = PreparedVerifyingKey::<true>::mut_from_bytes(bytes).unwrap();
     black_box(&VerifyingKey::<true>::from_bytes(&TURBO_PUBLIC_KEY)).prepare_into(key);
     black_box(key.public_key_hash());
+}
+
+/// One polynomial of the matrix: the unit a key is built by when it is
+/// handed over 1,024 bytes at a time.
+#[svm_test]
+fn prepare_matrix_poly() {
+    let mut poly = PreparedPoly::ZERO;
+    black_box(&VerifyingKey::<false>::from_bytes(&PUBLIC_KEY))
+        .prepare_poly_into(black_box(7), &mut poly)
+        .unwrap();
+    black_box(poly.as_bytes());
+}
+
+/// The last polynomial of a row: t1's, which no hash goes into.
+#[svm_test]
+fn prepare_t1_poly() {
+    let mut poly = PreparedPoly::ZERO;
+    black_box(&VerifyingKey::<false>::from_bytes(&PUBLIC_KEY))
+        .prepare_poly_into(black_box(9), &mut poly)
+        .unwrap();
+    black_box(poly.as_bytes());
+}
+
+#[svm_test]
+fn prepare_matrix_poly_turbo() {
+    let mut poly = PreparedPoly::ZERO;
+    black_box(&VerifyingKey::<true>::from_bytes(&TURBO_PUBLIC_KEY))
+        .prepare_poly_into(black_box(7), &mut poly)
+        .unwrap();
+    black_box(poly.as_bytes());
 }
