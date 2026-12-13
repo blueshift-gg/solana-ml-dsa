@@ -1,11 +1,12 @@
 //! Defining properties of every transcribed or derived constant, and the
 //! reference arithmetic each departure from PQClean is pinned against.
 
-use crate::ml_dsa_44::{PreparedPoly, PreparedVerifyingKey};
 use crate::ntt::{PLANTARD, ZETAS};
 use crate::params::*;
 use crate::reduce::{QINV64, plantard};
 use crate::rounding::w1_coefficient;
+use crate::scheme::*;
+use crate::verify::{INVNTT_SCALE, PreparedPoly, PreparedVerifyingKey, Signature, VerifyingKey};
 
 /// PQClean `montgomery_reduce`, the reference the Plantard pins compare
 /// against. The `(uint64_t)a * QINV` truncation to `int32_t` is spelled
@@ -75,35 +76,79 @@ fn montgomery_constants() {
     assert_eq!(MONT, centred(1i64 << 32), "MONT ≡ 2^32 mod Q, centred");
     // The inverse transform's scaling constant satisfies f·256 ≡ 2^64 (mod Q).
     let q = Q as u64;
+    assert_eq!(INVNTT_SCALE as u64 * 256 % q, modpow(2, 64, q));
+}
+
+/// FIPS 204 Table 1 for `S`: `η` and `λ`, the two inputs the type does not
+/// carry, then every derived value and length against them.
+fn table_1<S: Scheme>(eta: i64, lambda: usize) {
+    assert_eq!(S::BETA, S::TAU as i64 * eta, "β = τ·η");
+    assert_eq!(S::C_TILDE_BYTES, lambda / 4, "c̃ is 2λ bits");
+    assert_eq!((Q - 1) % (2 * S::GAMMA2), 0);
+    assert!(S::K <= MAX_K && S::L <= MAX_L);
+    // `rows` compares c̃ with the sponge's first output lanes.
+    assert!(S::C_TILDE_BYTES % 8 == 0 && S::C_TILDE_BYTES <= solana_shake::SHAKE256_RATE);
+    assert!(w1_bytes::<S>() <= MAX_W1_BYTES);
+    // §7.2: t1 has bitlen(q − 1) − d = 10 bits per coefficient.
+    assert_eq!(POLYT1_PACKEDBYTES, 32 * (23 - D as usize));
     assert_eq!(
-        crate::ml_dsa_44::INVNTT_SCALE as u64 * 256 % q,
-        modpow(2, 64, q)
+        VerifyingKey::<S>::BYTE_LEN,
+        SEEDBYTES + S::K * POLYT1_PACKEDBYTES
+    );
+    assert_eq!(
+        Signature::<S>::BYTE_LEN,
+        S::C_TILDE_BYTES + S::L * z_bytes::<S>() + hint_bytes::<S>()
+    );
+    // The prepared key is its k(ℓ + 1) polynomials, then `tr`.
+    assert_eq!(
+        PreparedVerifyingKey::<S>::PUBLIC_KEY_HASH_OFFSET,
+        S::K * (S::L + 1) * size_of::<PreparedPoly>()
+    );
+    assert_eq!(
+        PreparedVerifyingKey::<S>::BYTE_LEN,
+        PreparedVerifyingKey::<S>::PUBLIC_KEY_HASH_OFFSET + TRBYTES
     );
 }
 
 #[test]
-fn derived_parameters_and_sizes() {
-    assert_eq!(GAMMA2, 95_232);
-    assert_eq!((Q - 1) % 88, 0);
-    assert_eq!(BETA, TAU as i64 * ETA);
-    assert_eq!(GAMMA1, 1 << 17);
-    assert_eq!((Q - 1) / (2 * GAMMA2), 44, "w1 coefficients lie in [0, 43]");
-    // bitlen(Q − 1) − D = 23 − 13 = 10 bits per t1 coefficient.
-    assert_eq!(POLYT1_PACKEDBYTES, 32 * (23 - D as usize));
-    // bitlen(γ1 − 1) + 1 = 18 bits per z coefficient.
-    assert_eq!(POLYZ_PACKEDBYTES, 32 * 18);
-    // 6 bits per w1 coefficient.
-    assert_eq!(POLYW1_PACKEDBYTES, 32 * 6);
-    assert_eq!(PUBLIC_KEY_LEN, 1312);
-    assert_eq!(SIGNATURE_LEN, 2420);
-    assert_eq!(CTILDEBYTES, 2 * 128 / 8, "2λ bits");
-    assert_eq!(POLYVECH_PACKEDBYTES, 84);
+fn parameters_are_fips_204_table_1() {
+    type A = MlDsa44;
+    type B = MlDsa65;
+    type C = MlDsa87;
+    assert_eq!((A::K, A::L, A::TAU, A::OMEGA), (4, 4, 39, 80));
+    assert_eq!((B::K, B::L, B::TAU, B::OMEGA), (6, 5, 49, 55));
+    assert_eq!((C::K, C::L, C::TAU, C::OMEGA), (8, 7, 60, 75));
+    assert_eq!((A::GAMMA1, A::GAMMA2), (1 << 17, (Q - 1) / 88));
+    assert_eq!((B::GAMMA1, B::GAMMA2), (1 << 19, (Q - 1) / 32));
+    assert_eq!((C::GAMMA1, C::GAMMA2), (1 << 19, (Q - 1) / 32));
+    table_1::<A>(2, 128);
+    table_1::<B>(4, 192);
+    table_1::<C>(2, 256);
+    assert_eq!((z_bits::<A>(), w1_bits::<A>()), (18, 6));
+    assert_eq!((z_bits::<B>(), w1_bits::<B>()), (20, 4));
+    assert_eq!((z_bits::<C>(), w1_bits::<C>()), (20, 4));
+}
+
+#[test]
+fn lengths_match_fips204() {
+    use fips204::{ml_dsa_44, ml_dsa_65, ml_dsa_87};
+    assert_eq!(VerifyingKey::<MlDsa44>::BYTE_LEN, ml_dsa_44::PK_LEN);
+    assert_eq!(VerifyingKey::<MlDsa65>::BYTE_LEN, ml_dsa_65::PK_LEN);
+    assert_eq!(VerifyingKey::<MlDsa87>::BYTE_LEN, ml_dsa_87::PK_LEN);
+    assert_eq!(Signature::<MlDsa44>::BYTE_LEN, ml_dsa_44::SIG_LEN);
+    assert_eq!(Signature::<MlDsa65>::BYTE_LEN, ml_dsa_65::SIG_LEN);
+    assert_eq!(Signature::<MlDsa87>::BYTE_LEN, ml_dsa_87::SIG_LEN);
+    // The hash choice changes no length.
+    assert_eq!(
+        PreparedVerifyingKey::<TurboMlDsa87>::BYTE_LEN,
+        PreparedVerifyingKey::<MlDsa87>::BYTE_LEN
+    );
 }
 
 /// FIPS 204 Algorithm 36, `Decompose`, in integers.
-fn decompose_reference(r: i64) -> (i64, i64) {
+fn decompose_reference(r: i64, gamma2: i64) -> (i64, i64) {
     let q = Q;
-    let alpha = 2 * GAMMA2;
+    let alpha = 2 * gamma2;
     let r_plus = r.rem_euclid(q);
     // r0 = r+ mod± α, in (−α/2, α/2].
     let mut r0 = r_plus.rem_euclid(alpha);
@@ -118,9 +163,9 @@ fn decompose_reference(r: i64) -> (i64, i64) {
 }
 
 /// FIPS 204 Algorithm 40 on top of Algorithm 36.
-fn use_hint_reference(h: bool, r: i64) -> i64 {
-    let m = (Q - 1) / (2 * GAMMA2);
-    let (r1, r0) = decompose_reference(r);
+fn use_hint_reference(h: bool, r: i64, gamma2: i64) -> i64 {
+    let m = (Q - 1) / (2 * gamma2);
+    let (r1, r0) = decompose_reference(r, gamma2);
     match (h, r0 > 0) {
         (false, _) => r1,
         (true, true) => (r1 + 1).rem_euclid(m),
@@ -128,32 +173,41 @@ fn use_hint_reference(h: bool, r: i64) -> i64 {
     }
 }
 
-#[test]
-fn w1_coefficient_matches_the_standard_on_every_representative() {
+fn w1_exhaustive<S: Scheme>() {
     for a in 0..Q {
-        assert_eq!(
-            w1_coefficient(a, false),
-            use_hint_reference(false, a),
-            "a = {a}, h = 0"
-        );
-        assert_eq!(
-            w1_coefficient(a, true),
-            use_hint_reference(true, a),
-            "a = {a}, h = 1"
-        );
+        for h in [false, true] {
+            assert_eq!(
+                w1_coefficient::<S>(a, h),
+                use_hint_reference(h, a, S::GAMMA2),
+                "γ2 = {}, a = {a}, h = {h}",
+                S::GAMMA2
+            );
+        }
     }
 }
 
 #[test]
+fn w1_coefficient_matches_the_standard_on_every_representative() {
+    w1_exhaustive::<MlDsa44>();
+    w1_exhaustive::<MlDsa65>();
+    w1_exhaustive::<MlDsa87>();
+}
+
+#[test]
 fn norm_check_matches_absolute_value() {
-    let bound = GAMMA1 - BETA;
-    for a in -(1 << 18)..=(1 << 18) {
-        assert_eq!(
-            crate::poly::norm_at_least(a, bound),
-            a.abs() >= bound,
-            "a = {a}"
-        );
+    fn check<S: Scheme>() {
+        let bound = S::GAMMA1 - S::BETA;
+        for a in -2 * S::GAMMA1..=2 * S::GAMMA1 {
+            assert_eq!(
+                crate::poly::norm_at_least(a, bound),
+                a.abs() >= bound,
+                "a = {a}"
+            );
+        }
     }
+    check::<MlDsa44>();
+    check::<MlDsa65>();
+    check::<MlDsa87>();
 }
 
 fn xorshift(x: &mut u64) -> u64 {
@@ -284,7 +338,7 @@ fn unrolled_transforms_are_congruent_to_the_reference_loops() {
         };
         let mut a = [0i64; N];
         for v in a.iter_mut() {
-            *v = (xorshift(&mut x) % (2 * GAMMA1 as u64)) as i64 - GAMMA1;
+            *v = (xorshift(&mut x) % (1 << 20)) as i64 - (1 << 19);
         }
         unit(&mut a);
         let mut u = a;
@@ -305,7 +359,7 @@ fn unrolled_transforms_are_congruent_to_the_reference_loops() {
         let mut r = a;
         crate::ntt::invntt(&mut u);
         for v in u.iter_mut() {
-            *v = montgomery_reduce(crate::ml_dsa_44::INVNTT_SCALE * *v);
+            *v = montgomery_reduce(INVNTT_SCALE * *v);
         }
         invntt_reference(&mut r);
         for k in 0..N {
@@ -371,26 +425,32 @@ fn every_bound_the_arithmetic_relies_on_holds() {
         a
     }
 
-    // z from any 18-bit encoding, c from SampleInBall.
-    let z_hat = forward([(GAMMA1 - (1 << 18) + 1, GAMMA1); N]);
-    let c_hat = forward([(-1, 1); N]);
-    let z_max = z_hat
-        .iter()
-        .map(|&(lo, hi)| lo.abs().max(hi.abs()))
-        .max()
-        .unwrap();
-    let c_max = c_hat
-        .iter()
-        .map(|&(lo, hi)| lo.abs().max(hi.abs()))
-        .max()
-        .unwrap();
-    // The prepared key's words at any 32-bit value, not only below Q: bytes
-    // read from an account are never out of the arithmetic's range.
-    let acc_max = 4 * u32::MAX as i128 * z_max as i128 + u32::MAX as i128 * c_max as i128;
-    assert!(
-        acc_max <= ((Q as i128) * (Q as i128)) << 16,
-        "row accumulator {acc_max}"
-    );
+    fn max(a: [Interval; N]) -> i64 {
+        a.iter()
+            .map(|&(lo, hi)| lo.abs().max(hi.abs()))
+            .max()
+            .unwrap()
+    }
+
+    // c from SampleInBall.
+    let c_max = max(forward([(-1, 1); N]));
+    fn row<S: Scheme>(c_max: i64) {
+        // z from any field of the set's width.
+        let z = (S::GAMMA1 - (1 << z_bits::<S>()) + 1, S::GAMMA1);
+        let z_max = max(forward([z; N]));
+        // The prepared key's words at any 32-bit value, not only below Q:
+        // bytes read from an account are never out of the arithmetic's range.
+        let acc_max =
+            S::L as i128 * u32::MAX as i128 * z_max as i128 + u32::MAX as i128 * c_max as i128;
+        assert!(
+            acc_max <= ((Q as i128) * (Q as i128)) << 16,
+            "ℓ = {}: row accumulator {acc_max}",
+            S::L
+        );
+    }
+    row::<MlDsa44>(c_max);
+    row::<MlDsa65>(c_max);
+    row::<MlDsa87>(c_max);
 
     let w = inverse([PLANTARD_OUT; N]);
     for (k, &(lo, hi)) in w.iter().enumerate() {
@@ -439,7 +499,7 @@ fn plantard_exhaustive_on_extreme_constants() {
 /// registration feeds it.
 #[test]
 fn table_scaling_constant_multiplies_by_minus_f() {
-    let m = crate::reduce::plantard_constant(-crate::ml_dsa_44::INVNTT_SCALE);
+    let m = crate::reduce::plantard_constant(-INVNTT_SCALE);
     let mut x = 0x1234_5678_9abc_def1u64;
     for i in 0..200_000 {
         let a = match i {
@@ -450,23 +510,9 @@ fn table_scaling_constant_multiplies_by_minus_f() {
             _ => (xorshift(&mut x) % (1u64 << 27)) as i64 - (1 << 26),
         };
         let r = crate::reduce::caddq(plantard(a, m));
-        let expected =
-            (a as i128 * -(crate::ml_dsa_44::INVNTT_SCALE as i128)).rem_euclid(Q as i128) as i64;
+        let expected = (a as i128 * -(INVNTT_SCALE as i128)).rem_euclid(Q as i128) as i64;
         assert_eq!(r, expected, "a = {a}");
     }
-}
-
-/// The prepared key is its 20 polynomials, then `tr`.
-#[test]
-fn prepared_key_is_its_polynomials_then_the_hash() {
-    assert_eq!(
-        K * (L + 1) * size_of::<PreparedPoly>(),
-        PreparedVerifyingKey::<false>::PUBLIC_KEY_HASH_OFFSET
-    );
-    assert_eq!(
-        PreparedVerifyingKey::<false>::PUBLIC_KEY_HASH_OFFSET + TRBYTES,
-        PreparedVerifyingKey::<false>::BYTE_LEN
-    );
 }
 
 mod exact;

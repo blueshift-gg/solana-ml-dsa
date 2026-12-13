@@ -1,6 +1,6 @@
-//! Regenerates the SBPF measurement fixture: a fips204 key pair and a
-//! signature over a 32-byte message digest under a short context, the shape
-//! an on-chain verification has. Deterministic (a fixed xorshift seed drives
+//! Regenerates the SBPF measurement fixtures: per parameter set, a fips204
+//! key pair and a signature over a 32-byte message digest under a short
+//! context, the shape an on-chain verification has. Deterministic (a fixed xorshift seed drives
 //! fips204's key generation and signing) so the CU numbers in the README
 //! are reproducible. Rewrites the fixture block of `sbpf.rs` in place.
 //!
@@ -8,8 +8,7 @@
 //! cargo test --release --test fixture -- --ignored
 //! ```
 
-use fips204::ml_dsa_44;
-use fips204::traits::{SerDes, Signer};
+use fips204::traits::{KeyGen, SerDes, Signer};
 use rand_core::{CryptoRng, RngCore};
 use std::fmt::Write as _;
 
@@ -52,28 +51,42 @@ fn array(name: &str, bytes: &[u8]) -> String {
     s
 }
 
-#[test]
-#[ignore]
-fn regenerate_sbpf_fixture() {
-    const SEED: u64 = 0x5eed_4d4c_4453_4144;
+const SEED: u64 = 0x5eed_4d4c_4453_4144;
+const CONTEXT: &[u8] = b"solana-ml-dsa";
+
+/// One set's key, digest and signature, all drawn from `SEED`'s stream.
+fn fixture<K: KeyGen>(suffix: &str) -> (Vec<u8>, String)
+where
+    K::PublicKey: SerDes<ByteArray: AsRef<[u8]>> + Clone,
+    K::PrivateKey: Signer<Signature: AsRef<[u8]>>,
+{
     let mut rng = Xorshift(SEED);
-    let (pk, sk) = ml_dsa_44::try_keygen_with_rng(&mut rng).unwrap();
-    let context = b"solana-ml-dsa";
+    let (pk, sk) = K::try_keygen_with_rng(&mut rng).unwrap();
     // A 32-byte digest, as a program would hash its authorised payload.
     let mut message = [0u8; 32];
     rng.fill_bytes(&mut message);
-    let signature = sk.try_sign_with_rng(&mut rng, &message, context).unwrap();
+    let signature = sk.try_sign_with_rng(&mut rng, &message, CONTEXT).unwrap();
+    let pk = pk.into_bytes().as_ref().to_vec();
+    let mut block = array(&format!("PUBLIC_KEY{suffix}"), &pk);
+    block.push_str(&array(&format!("SIGNATURE{suffix}"), signature.as_ref()));
+    block.push_str(&array(&format!("MESSAGE{suffix}"), &message));
+    (pk, block)
+}
 
+#[test]
+#[ignore]
+fn regenerate_sbpf_fixture() {
     let mut block = format!(
-        "// fips204 ML-DSA-44, deterministic seed 0x{SEED:x}; regenerate with\n\
+        "// fips204, deterministic seed 0x{SEED:x}; regenerate with\n\
          // `cargo test --release --test fixture -- --ignored`.\n"
     );
-    block.push_str(&array("PUBLIC_KEY", &pk.clone().into_bytes()));
-    block.push_str(&array("SIGNATURE", &signature));
-    block.push_str(&array("CONTEXT", context));
-    block.push_str(&array("MESSAGE", &message));
+    block.push_str(&array("CONTEXT", CONTEXT));
+    let (pk, set) = fixture::<fips204::ml_dsa_44::KG>("");
+    block.push_str(&set);
+    block.push_str(&fixture::<fips204::ml_dsa_65::KG>("_65").1);
+    block.push_str(&fixture::<fips204::ml_dsa_87::KG>("_87").1);
 
-    std::fs::write("tests/fixtures/campaign.pk", pk.clone().into_bytes()).unwrap();
+    std::fs::write("tests/fixtures/campaign.pk", pk).unwrap();
     let file = "tests/sbpf.rs";
     let src = std::fs::read_to_string(file).unwrap();
     let start = src.find("// fixture-begin\n").expect("marker") + "// fixture-begin\n".len();

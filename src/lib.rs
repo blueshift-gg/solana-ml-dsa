@@ -8,11 +8,17 @@ mod params;
 mod poly;
 mod reduce;
 mod rounding;
+mod scheme;
 #[cfg(test)]
 mod tests;
+mod verify;
 
-/// ML-DSA-44 (FIPS 204) parameter set and its verification types.
-pub mod ml_dsa_44;
+pub use params::CONTEXT_MAX_LEN;
+pub use scheme::{
+    Hash, MlDsa44, MlDsa65, MlDsa87, Scheme, Shake, TurboMlDsa44, TurboMlDsa65, TurboMlDsa87,
+    TurboShake,
+};
+pub use verify::{PreparedPoly, PreparedVerifyingKey, Signature, VerifyingKey};
 
 /// Signature verification failure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,7 +31,7 @@ pub enum Error {
     InvalidEncoding,
     /// Prepared storage must be aligned to four bytes.
     InvalidAlignment,
-    /// A prepared polynomial index must be in `0..20`.
+    /// A prepared polynomial index must be below `k(ℓ + 1)`.
     InvalidIndex,
     /// The signature does not verify under the key, or is malformed.
     InvalidSignature,

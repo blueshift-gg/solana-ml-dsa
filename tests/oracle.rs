@@ -1,44 +1,25 @@
 //! Differential tests against the `fips204` crate (an independent, ACVP-
-//! tested FIPS 204 implementation): fresh keys, random messages and context
-//! strings, and bit flips in every part of the signature, message and
-//! context. Also the hint-encoding rejections (FIPS 204 Algorithm 21) that
-//! ACVP does not isolate: repeated indices, decreasing indices, a hint
-//! count above ω, nonzero padding, and an index count that goes backwards.
+//! tested FIPS 204 implementation), for every parameter set: fresh keys,
+//! random messages and context strings, and bit flips in every part of the
+//! signature, message and context. Also the hint-encoding rejections (FIPS
+//! 204 Algorithm 21) that ACVP does not isolate: repeated indices,
+//! decreasing indices, a hint count above ω, nonzero padding, and an index
+//! count that goes backwards.
 
-use fips204::ml_dsa_44;
-use fips204::traits::{SerDes, Signer, Verifier};
-use solana_ml_dsa::ml_dsa_44::{
-    Error, PreparedVerifyingKey, SIGNATURE_LEN, Signature, VerifyingKey,
+mod common;
+
+use common::{Reference, Rng, hint_block, hint_lists, hint_offset};
+use solana_ml_dsa::{
+    Error, MlDsa44, MlDsa65, MlDsa87, PreparedVerifyingKey, Signature, VerifyingKey,
 };
 
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
-    }
-    fn bytes(&mut self, len: usize) -> Vec<u8> {
-        (0..len).map(|_| self.next() as u8).collect()
-    }
+fn keypair<S: Reference>(rng: &mut Rng) -> (VerifyingKey<S>, Vec<u8>) {
+    let (pk, sk) = S::keygen(rng.bytes(32).try_into().unwrap());
+    (VerifyingKey::try_from(&pk[..]).unwrap(), sk)
 }
 
-fn keypair() -> (VerifyingKey, ml_dsa_44::PrivateKey) {
-    let (pk, sk) = ml_dsa_44::try_keygen().unwrap();
-    (VerifyingKey::<false>::from_bytes(&(pk.into_bytes())), sk)
-}
-
-fn prepared(pk: &VerifyingKey) -> PreparedVerifyingKey {
-    pk.prepare()
-}
-
-fn sign(sk: &ml_dsa_44::PrivateKey, ctx: &[u8], msg: &[u8]) -> Signature {
-    Signature::from_bytes(&(sk.try_sign(msg, ctx).unwrap()))
+fn sign<S: Reference>(sk: &[u8], ctx: &[u8], msg: &[u8]) -> Signature<S> {
+    Signature::try_from(&S::sign(sk, ctx, msg)[..]).unwrap()
 }
 
 fn m_prime(ctx: &[u8], msg: &[u8]) -> Vec<u8> {
@@ -48,65 +29,81 @@ fn m_prime(ctx: &[u8], msg: &[u8]) -> Vec<u8> {
     m
 }
 
-#[test]
-fn accepts_fips204_signatures_on_all_interfaces() {
+fn accepts_fips204_signatures<S: Reference>() {
     let mut rng = Rng(0x243f_6a88_85a3_08d3);
-    for round in 0..8 {
-        let (pk, sk) = keypair();
-        let key = prepared(&pk);
+    for round in 0..4 {
+        let (pk, sk) = keypair::<S>(&mut rng);
+        let key = pk.prepare();
         for _ in 0..4 {
             let ctx_len = rng.below(256);
             let ctx = rng.bytes(ctx_len);
             let msg_len = rng.below(600);
             let msg = rng.bytes(msg_len);
-            let sig = sign(&sk, &ctx, &msg);
+            let sig = sign::<S>(&sk, &ctx, &msg);
             assert_eq!(
                 key.verify_with_context(&msg, &ctx, &sig),
                 Ok(()),
                 "round {round}"
             );
+            assert_eq!(pk.verify_with_context(&msg, &ctx, &sig), Ok(()));
             assert_eq!(key.verify_internal(&m_prime(&ctx, &msg), &sig), Ok(()));
             // The empty message and the empty context are valid inputs.
-            let sig = sign(&sk, &[], &[]);
-            assert_eq!(key.verify_with_context(&[], &[], &sig), Ok(()));
+            let sig = sign::<S>(&sk, &[], &[]);
+            assert_eq!(key.verify(&[], &sig), Ok(()));
         }
     }
 }
 
 #[test]
-fn rejects_a_context_longer_than_255_bytes() {
-    let (pk, sk) = keypair();
-    let key = prepared(&pk);
-    let sig = sign(&sk, b"ctx", b"msg");
+fn accepts_fips204_signatures_on_all_interfaces() {
+    accepts_fips204_signatures::<MlDsa44>();
+    accepts_fips204_signatures::<MlDsa65>();
+    accepts_fips204_signatures::<MlDsa87>();
+}
+
+fn rejects_long_context<S: Reference>() {
+    let (pk, sk) = keypair::<S>(&mut Rng(1));
+    let sig = sign::<S>(&sk, b"ctx", b"msg");
     assert_eq!(
-        key.verify_with_context(b"msg", &[0u8; 256], &sig),
+        pk.prepare().verify_with_context(b"msg", &[0u8; 256], &sig),
+        Err(Error::ContextTooLong)
+    );
+    assert_eq!(
+        pk.verify_with_context(b"msg", &[0u8; 256], &sig),
         Err(Error::ContextTooLong)
     );
 }
 
 #[test]
-fn rejects_every_single_bit_flip_the_reference_rejects() {
+fn rejects_a_context_longer_than_255_bytes() {
+    rejects_long_context::<MlDsa44>();
+    rejects_long_context::<MlDsa65>();
+    rejects_long_context::<MlDsa87>();
+}
+
+fn rejects_bit_flips<S: Reference>() {
     let mut rng = Rng(0x1319_8a2e_0370_7344);
-    let (pk, sk) = keypair();
+    let (pk, sk) = keypair::<S>(&mut rng);
     let ctx = b"solana-ml-dsa oracle".to_vec();
     let msg = rng.bytes(200);
-    let sig = sign(&sk, &ctx, &msg);
-    let key = prepared(&pk);
-    let reference = ml_dsa_44::PublicKey::try_from_bytes(*pk.as_bytes()).unwrap();
+    let sig = sign::<S>(&sk, &ctx, &msg);
+    let key = pk.prepare();
+    let len = Signature::<S>::BYTE_LEN;
 
     // Signature: one flip in each region (c̃, each z polynomial, hint
     // indices, hint counts) plus random positions.
-    let mut positions = vec![0, 31, 32, 600, 1200, 1800, 2335, 2336, 2400, 2416, 2419];
-    for _ in 0..40 {
-        positions.push(rng.below(SIGNATURE_LEN));
-    }
+    let c = S::C_TILDE_BYTES;
+    let z_len = (hint_offset::<S>() - c) / S::L;
+    let mut positions = vec![0, c - 1, hint_offset::<S>(), len - S::K, len - 1];
+    positions.extend((0..S::L).map(|j| c + j * z_len));
+    positions.extend((0..40).map(|_| rng.below(len)));
     for pos in positions {
-        let mut bytes = *sig.as_bytes();
+        let mut bytes = sig.as_ref().to_vec();
         bytes[pos] ^= 1 << rng.below(8);
         let ours = key
-            .verify_with_context(&msg, &ctx, &Signature::from_bytes(&bytes))
+            .verify_with_context(&msg, &ctx, Signature::ref_from_bytes(&bytes).unwrap())
             .is_ok();
-        let theirs = reference.verify(&msg, &bytes, &ctx);
+        let theirs = S::verify(pk.as_ref(), &ctx, &msg, &bytes);
         assert_eq!(ours, theirs, "signature byte {pos}");
         assert!(!ours, "signature byte {pos}: flip accepted");
     }
@@ -118,7 +115,7 @@ fn rejects_every_single_bit_flip_the_reference_rejects() {
             Err(Error::InvalidSignature),
             "message byte {pos}"
         );
-        assert!(!reference.verify(&m, sig.as_bytes(), &ctx));
+        assert!(!S::verify(pk.as_ref(), &ctx, &m, sig.as_ref()));
     }
     let mut c = ctx.clone();
     c[3] ^= 1;
@@ -131,71 +128,58 @@ fn rejects_every_single_bit_flip_the_reference_rejects() {
             .is_err()
     );
     // A key with one flipped bit is a different key.
-    let mut k = *pk.as_bytes();
+    let mut k = pk.as_ref().to_vec();
     k[40] ^= 1;
+    let flipped = VerifyingKey::<S>::try_from(&k[..]).unwrap();
     assert_eq!(
-        prepared(&VerifyingKey::<false>::from_bytes(&k)).verify_with_context(&msg, &ctx, &sig),
+        flipped.prepare().verify_with_context(&msg, &ctx, &sig),
         Err(Error::InvalidSignature)
     );
 }
 
-/// Builds a hint block with the given per-polynomial index lists, exactly
-/// as FIPS 204 Algorithm 20 packs a valid one, then lets the caller break it.
-fn hint_block(lists: &[Vec<u8>; 4]) -> [u8; 84] {
-    let mut h = [0u8; 84];
-    let mut k = 0;
-    for (i, list) in lists.iter().enumerate() {
-        for &idx in list {
-            h[k] = idx;
-            k += 1;
-        }
-        h[80 + i] = k as u8;
-    }
-    h
+#[test]
+fn rejects_every_single_bit_flip_the_reference_rejects() {
+    rejects_bit_flips::<MlDsa44>();
+    rejects_bit_flips::<MlDsa65>();
+    rejects_bit_flips::<MlDsa87>();
 }
 
-#[test]
-fn rejects_malformed_hint_encodings() {
-    // Find a signature with at least two hints in polynomial 0 so the
-    // malformations below are reachable, and record its structure.
-    let (pk, sk) = keypair();
-    let key = prepared(&pk);
+fn rejects_malformed_hints<S: Reference>() {
+    // Find a signature with at least two hints in polynomial 0 and room
+    // under ω, so the malformations below are reachable.
+    let (pk, sk) = keypair::<S>(&mut Rng(2));
+    let key = pk.prepare();
     let ctx = b"hints";
     let msg = b"hint encoding rules";
-    let mut sig = sign(&sk, ctx, msg);
-    let mut counts = [0u8; 4];
-    loop {
-        counts.copy_from_slice(&sig.as_bytes()[SIGNATURE_LEN - 4..]);
-        if counts[0] >= 2 && counts[3] < 80 {
-            break;
+    let at = hint_offset::<S>();
+    let (sig, hints) = loop {
+        let sig = sign::<S>(&sk, ctx, msg);
+        let hints = sig.as_ref()[at..].to_vec();
+        if hints[S::OMEGA] >= 2 && (hints[S::OMEGA + S::K - 1] as usize) < S::OMEGA {
+            break (sig, hints);
         }
-        sig = sign(&sk, ctx, msg);
-    }
+    };
     assert_eq!(key.verify_with_context(msg, ctx, &sig), Ok(()));
-    let hints: [u8; 84] = sig.as_bytes()[SIGNATURE_LEN - 84..].try_into().unwrap();
-    let mut lists: [Vec<u8>; 4] = Default::default();
-    let mut k = 0usize;
-    for i in 0..4 {
-        lists[i] = hints[k..counts[i] as usize].to_vec();
-        k = counts[i] as usize;
-    }
+    let lists = hint_lists::<S>(&hints);
     assert_eq!(
-        hint_block(&lists),
+        hint_block::<S>(&lists),
         hints,
         "repacking a valid hint block is the identity"
     );
 
-    let with_hints = |h: [u8; 84]| {
-        let mut bytes = *sig.as_bytes();
-        bytes[SIGNATURE_LEN - 84..].copy_from_slice(&h);
-        key.verify_with_context(msg, ctx, &Signature::from_bytes(&bytes))
+    let with_hints = |h: Vec<u8>| {
+        let mut bytes = sig.as_ref().to_vec();
+        bytes[at..].copy_from_slice(&h);
+        key.verify_with_context(msg, ctx, Signature::ref_from_bytes(&bytes).unwrap())
     };
+    let last_count = S::OMEGA + S::K - 1;
 
     // Repeated index (CVE-2026-24850 in ml-dsa < 0.1.1).
     let mut l = lists.clone();
-    l[0].insert(1, l[0][0]);
+    let first = l[0][0];
+    l[0].insert(1, first);
     assert_eq!(
-        with_hints(hint_block(&l)),
+        with_hints(hint_block::<S>(&l)),
         Err(Error::InvalidSignature),
         "repeated index"
     );
@@ -203,29 +187,29 @@ fn rejects_malformed_hint_encodings() {
     let mut l = lists.clone();
     l[0].swap(0, 1);
     assert_eq!(
-        with_hints(hint_block(&l)),
+        with_hints(hint_block::<S>(&l)),
         Err(Error::InvalidSignature),
         "decreasing index"
     );
     // Count going backwards between polynomials.
-    let mut h = hints;
-    h[81] = h[80].saturating_sub(1);
+    let mut h = hints.clone();
+    h[S::OMEGA + 1] = h[S::OMEGA].saturating_sub(1);
     assert_eq!(
         with_hints(h),
         Err(Error::InvalidSignature),
         "count decreases"
     );
     // Count above ω.
-    let mut h = hints;
-    h[83] = 81;
+    let mut h = hints.clone();
+    h[last_count] = S::OMEGA as u8 + 1;
     assert_eq!(
         with_hints(h),
         Err(Error::InvalidSignature),
         "count above omega"
     );
     // Nonzero padding after the last index.
-    let mut h = hints;
-    h[counts[3] as usize] = 1;
+    let mut h = hints.clone();
+    h[hints[last_count] as usize] = 1;
     assert_eq!(
         with_hints(h),
         Err(Error::InvalidSignature),
@@ -235,9 +219,9 @@ fn rejects_malformed_hint_encodings() {
     let mut l = lists.clone();
     let last = l[0].len() - 1;
     l[0][last] = l[0][last].wrapping_add(1);
-    if l[0].len() < 2 || l[0][last] > l[0][last - 1] {
+    if l[0][last] > l[0][last - 1] {
         assert_eq!(
-            with_hints(hint_block(&l)),
+            with_hints(hint_block::<S>(&l)),
             Err(Error::InvalidSignature),
             "moved hint"
         );
@@ -245,39 +229,57 @@ fn rejects_malformed_hint_encodings() {
 }
 
 #[test]
-fn account_form_round_trips_and_verifies() {
-    let (pk, sk) = keypair();
-    let sig = sign(&sk, b"account", b"prepared in place");
+fn rejects_malformed_hint_encodings() {
+    rejects_malformed_hints::<MlDsa44>();
+    rejects_malformed_hints::<MlDsa65>();
+    rejects_malformed_hints::<MlDsa87>();
+}
+
+fn account_form<S: Reference>() {
+    let (pk, sk) = keypair::<S>(&mut Rng(3));
+    let sig = sign::<S>(&sk, b"account", b"prepared in place");
     let direct = pk.prepare();
+    let len = PreparedVerifyingKey::<S>::BYTE_LEN;
     // A 4-byte aligned buffer, as account data is on chain.
-    let mut words = vec![0u32; PreparedVerifyingKey::<false>::BYTE_LEN / 4];
-    let bytes: &mut [u8] = unsafe {
-        core::slice::from_raw_parts_mut(
-            words.as_mut_ptr() as *mut u8,
-            PreparedVerifyingKey::<false>::BYTE_LEN,
-        )
-    };
-    let in_place = PreparedVerifyingKey::<false>::mut_from_bytes(bytes).unwrap();
+    let mut words = vec![0u32; len / 4 + 1];
+    let bytes: &mut [u8] =
+        unsafe { core::slice::from_raw_parts_mut(words.as_mut_ptr() as *mut u8, len + 4) };
+    let in_place = PreparedVerifyingKey::<S>::mut_from_bytes(&mut bytes[..len]).unwrap();
     pk.prepare_into(in_place);
-    assert_eq!(in_place.as_bytes()[..], direct.as_bytes()[..]);
-    let borrowed = PreparedVerifyingKey::<false>::ref_from_bytes(bytes).unwrap();
+    assert_eq!(in_place.as_bytes(), direct.as_bytes());
+    let borrowed = PreparedVerifyingKey::<S>::ref_from_bytes(&bytes[..len]).unwrap();
     assert_eq!(
         borrowed.verify_with_context(b"prepared in place", b"account", &sig),
         Ok(())
     );
-    assert!(
-        PreparedVerifyingKey::<false>::ref_from_bytes(&bytes[1..]).is_err(),
-        "wrong length"
+    assert_eq!(
+        PreparedVerifyingKey::<S>::ref_from_bytes(&bytes[..len - 1]).err(),
+        Some(Error::InvalidLength)
     );
-    let mut longer = vec![0u32; PreparedVerifyingKey::<false>::BYTE_LEN / 4 + 1];
-    let misaligned: &mut [u8] = unsafe {
-        core::slice::from_raw_parts_mut(
-            (longer.as_mut_ptr() as *mut u8).add(2),
-            PreparedVerifyingKey::<false>::BYTE_LEN,
-        )
-    };
-    assert!(
-        PreparedVerifyingKey::<false>::ref_from_bytes(misaligned).is_err(),
-        "misaligned"
+    assert_eq!(
+        PreparedVerifyingKey::<S>::ref_from_bytes(&bytes[2..len + 2]).err(),
+        Some(Error::InvalidAlignment)
     );
+    // Preparing a polynomial at a time builds the same key; the index after
+    // the last is refused.
+    let polys = len / 1024;
+    let mut poly = solana_ml_dsa::PreparedPoly::ZERO;
+    for index in 0..polys {
+        pk.prepare_poly_into(index, &mut poly).unwrap();
+        assert_eq!(
+            poly.as_bytes()[..],
+            direct.as_bytes()[index * 1024..(index + 1) * 1024]
+        );
+    }
+    assert_eq!(
+        pk.prepare_poly_into(polys, &mut poly),
+        Err(Error::InvalidIndex)
+    );
+}
+
+#[test]
+fn account_form_round_trips_and_verifies() {
+    account_form::<MlDsa44>();
+    account_form::<MlDsa65>();
+    account_form::<MlDsa87>();
 }

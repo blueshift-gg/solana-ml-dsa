@@ -1,16 +1,32 @@
+//! TurboSHAKE mode against fixtures from an independent signer: Noble's
+//! ML-DSA with every SHAKE call patched to TurboSHAKE (`fixtures/turbo.mjs`).
+
+mod common;
+
+use common::Reference;
 use sha3::digest::{ExtendableOutput, Update, XofReader};
-use solana_ml_dsa::ml_dsa_44::{
-    Error, PreparedPoly, PreparedVerifyingKey, Signature, VerifyingKey,
+use solana_ml_dsa::{
+    Error, MlDsa44, MlDsa65, MlDsa87, PreparedPoly, PreparedVerifyingKey, Scheme, Signature,
+    TurboMlDsa44, TurboMlDsa65, TurboMlDsa87, TurboShake, VerifyingKey,
 };
 
-// Generated independently by the patched Noble signer in fixtures/turbo.mjs.
-const PUBLIC_KEY: &[u8; 1312] = include_bytes!("fixtures/turbo.pk");
-const SIGNATURE: &[u8; 2420] = include_bytes!("fixtures/turbo.sig");
 const MESSAGE: &[u8; 32] = &[7; 32];
 const CONTEXT: &[u8] = b"solana-ml-dsa";
-static PREPARED: PreparedVerifyingKey<true> = {
-    let mut key = PreparedVerifyingKey::<true>::ZERO;
-    VerifyingKey::<true>::from_bytes(PUBLIC_KEY).prepare_into(&mut key);
+
+/// Prepared at compile time, as a program's `static` would be.
+static PREPARED_44: PreparedVerifyingKey<TurboMlDsa44> = {
+    let mut key = PreparedVerifyingKey::ZERO;
+    VerifyingKey::from_bytes(include_bytes!("fixtures/turbo44.pk")).prepare_into(&mut key);
+    key
+};
+static PREPARED_65: PreparedVerifyingKey<TurboMlDsa65> = {
+    let mut key = PreparedVerifyingKey::ZERO;
+    VerifyingKey::from_bytes(include_bytes!("fixtures/turbo65.pk")).prepare_into(&mut key);
+    key
+};
+static PREPARED_87: PreparedVerifyingKey<TurboMlDsa87> = {
+    let mut key = PreparedVerifyingKey::ZERO;
+    VerifyingKey::from_bytes(include_bytes!("fixtures/turbo87.pk")).prepare_into(&mut key);
     key
 };
 
@@ -24,13 +40,16 @@ fn hash(parts: &[&[u8]]) -> [u8; 64] {
     output
 }
 
-#[test]
-fn noble_signature_verifies_through_every_key_path() {
-    let key = VerifyingKey::<true>::from_bytes(PUBLIC_KEY);
-    let signature = Signature::from_bytes(SIGNATURE);
+fn verifies_through_every_key_path<S: Scheme<Hash = TurboShake>>(
+    pk: &[u8],
+    sig: &[u8],
+    compile_time: &PreparedVerifyingKey<S>,
+) {
+    let key = VerifyingKey::<S>::try_from(pk).unwrap();
+    let signature = Signature::<S>::try_from(sig).unwrap();
     let prepared = key.prepare();
-    assert_eq!(prepared.as_bytes(), PREPARED.as_bytes());
-    assert_eq!(key.public_key_hash(), hash(&[PUBLIC_KEY]));
+    assert_eq!(prepared.as_bytes(), compile_time.as_bytes());
+    assert_eq!(key.public_key_hash(), hash(&[pk]));
     let m_prime = [b"\x00\x0d", CONTEXT, MESSAGE].concat();
     let mu = hash(&[&key.public_key_hash(), &m_prime]);
     assert_eq!(
@@ -46,54 +65,76 @@ fn noble_signature_verifies_through_every_key_path() {
     assert_eq!(prepared.verify_internal(&m_prime, &signature), Ok(()));
     assert_eq!(prepared.verify_mu(&mu, &signature), Ok(()));
 
-    let decoded = PreparedVerifyingKey::<true>::from_bytes(prepared.as_bytes()).unwrap();
-    let borrowed = PreparedVerifyingKey::<true>::ref_from_bytes(prepared.as_bytes()).unwrap();
+    let decoded = PreparedVerifyingKey::<S>::try_from(prepared.as_bytes()).unwrap();
+    let borrowed = PreparedVerifyingKey::<S>::ref_from_bytes(prepared.as_bytes()).unwrap();
     assert_eq!(decoded.as_bytes(), borrowed.as_bytes());
     assert_eq!(
         borrowed.verify_with_context(MESSAGE, CONTEXT, &signature),
         Ok(())
     );
     let mut poly = PreparedPoly::ZERO;
-    for (index, expected) in prepared.as_bytes().chunks(1024).take(20).enumerate() {
+    let polys = PreparedVerifyingKey::<S>::PUBLIC_KEY_HASH_OFFSET / 1024;
+    for (index, expected) in prepared.as_bytes().chunks(1024).take(polys).enumerate() {
         key.prepare_poly_into(index, &mut poly).unwrap();
         assert_eq!(poly.as_bytes().as_slice(), expected);
     }
 }
 
 #[test]
-fn rejects_the_wrong_mode_or_transcript() {
-    use fips204::traits::{KeyGen, SerDes, Signer};
-
-    let (public_key, secret_key) = fips204::ml_dsa_44::KG::keygen_from_seed(&[42; 32]);
-    let key = VerifyingKey::<true>::from_bytes(&public_key.into_bytes());
-    let signature = Signature::from_bytes(
-        &secret_key
-            .try_sign_with_seed(&[0; 32], MESSAGE, CONTEXT)
-            .unwrap(),
+fn noble_signature_verifies_through_every_key_path() {
+    verifies_through_every_key_path(
+        include_bytes!("fixtures/turbo44.pk"),
+        include_bytes!("fixtures/turbo44.sig"),
+        &PREPARED_44,
     );
+    verifies_through_every_key_path(
+        include_bytes!("fixtures/turbo65.pk"),
+        include_bytes!("fixtures/turbo65.sig"),
+        &PREPARED_65,
+    );
+    verifies_through_every_key_path(
+        include_bytes!("fixtures/turbo87.pk"),
+        include_bytes!("fixtures/turbo87.sig"),
+        &PREPARED_87,
+    );
+}
+
+/// `T` is `S` with TurboSHAKE: each must refuse the other's signatures.
+fn rejects_the_wrong_mode<S: Reference, T: Scheme<Hash = TurboShake>>(pk: &[u8], sig: &[u8]) {
+    let invalid = Err(Error::InvalidSignature);
+    // A FIPS 204 signature under the TurboSHAKE reading of its key.
+    let (fips_pk, sk) = S::keygen([42; 32]);
+    let fips_sig = S::sign(&sk, CONTEXT, MESSAGE);
+    let key = VerifyingKey::<T>::try_from(&fips_pk[..]).unwrap();
+    let signature = Signature::<T>::try_from(&fips_sig[..]).unwrap();
     assert_eq!(
         key.verify_with_context(MESSAGE, CONTEXT, &signature),
-        Err(Error::InvalidSignature)
+        invalid
     );
     assert_eq!(
         key.prepare()
             .verify_with_context(MESSAGE, CONTEXT, &signature),
-        Err(Error::InvalidSignature)
+        invalid
     );
 
-    let standard = VerifyingKey::<false>::from_bytes(PUBLIC_KEY);
-    let signature = Signature::from_bytes(SIGNATURE);
+    // The Noble TurboSHAKE signature under the FIPS 204 reading.
+    let standard = VerifyingKey::<S>::try_from(pk).unwrap();
+    let signature = Signature::<S>::try_from(sig).unwrap();
     assert_eq!(
         standard.verify_with_context(MESSAGE, CONTEXT, &signature),
-        Err(Error::InvalidSignature)
+        invalid
     );
     assert_eq!(
         standard
             .prepare()
             .verify_with_context(MESSAGE, CONTEXT, &signature),
-        Err(Error::InvalidSignature)
+        invalid
     );
-    let key = VerifyingKey::<true>::from_bytes(PUBLIC_KEY);
+
+    // The wrong transcript or a flipped byte under the right mode.
+    let key = VerifyingKey::<T>::try_from(pk).unwrap();
+    let prepared = key.prepare();
+    let signature = Signature::<T>::try_from(sig).unwrap();
     for (message, context) in [
         (&[8; 32][..], CONTEXT),
         (&MESSAGE[..], b"wrong"),
@@ -101,24 +142,40 @@ fn rejects_the_wrong_mode_or_transcript() {
     ] {
         assert_eq!(
             key.verify_with_context(message, context, &signature),
-            Err(Error::InvalidSignature)
+            invalid
         );
         assert_eq!(
-            PREPARED.verify_with_context(message, context, &signature),
-            Err(Error::InvalidSignature)
+            prepared.verify_with_context(message, context, &signature),
+            invalid
         );
     }
-    for index in [0, 32, 2419] {
-        let mut bytes = *SIGNATURE;
+    for index in [0, S::C_TILDE_BYTES, sig.len() - 1] {
+        let mut bytes = sig.to_vec();
         bytes[index] ^= 1;
-        let signature = Signature::from_bytes(&bytes);
+        let signature = Signature::<T>::try_from(&bytes[..]).unwrap();
         assert_eq!(
             key.verify_with_context(MESSAGE, CONTEXT, &signature),
-            Err(Error::InvalidSignature)
+            invalid
         );
         assert_eq!(
-            PREPARED.verify_with_context(MESSAGE, CONTEXT, &signature),
-            Err(Error::InvalidSignature)
+            prepared.verify_with_context(MESSAGE, CONTEXT, &signature),
+            invalid
         );
     }
+}
+
+#[test]
+fn rejects_the_wrong_mode_or_transcript() {
+    rejects_the_wrong_mode::<MlDsa44, TurboMlDsa44>(
+        include_bytes!("fixtures/turbo44.pk"),
+        include_bytes!("fixtures/turbo44.sig"),
+    );
+    rejects_the_wrong_mode::<MlDsa65, TurboMlDsa65>(
+        include_bytes!("fixtures/turbo65.pk"),
+        include_bytes!("fixtures/turbo65.sig"),
+    );
+    rejects_the_wrong_mode::<MlDsa87, TurboMlDsa87>(
+        include_bytes!("fixtures/turbo87.pk"),
+        include_bytes!("fixtures/turbo87.sig"),
+    );
 }
