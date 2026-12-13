@@ -3,7 +3,7 @@
 //! arithmetic below stays generic over a plain `TURBO` flag.
 
 use crate::Error;
-use crate::params::{CONTEXT_MAX_LEN, CRHBYTES, N, POLYT1_PACKEDBYTES, Q, SEEDBYTES, TRBYTES};
+use crate::params::{CONTEXT_MAX_LEN, CRHBYTES, N, POLYT1_PACKEDBYTES, SEEDBYTES, TRBYTES};
 use crate::poly::Poly;
 use crate::scheme::{
     MAX_K, MAX_L, MAX_W1_BYTES, Scheme, SealedHash, SealedScheme, hint_bytes, w1_bytes, z_bytes,
@@ -652,7 +652,7 @@ impl<S: Scheme> TryFrom<&[u8]> for PreparedVerifyingKey<S> {
             .zip(bytes[..Self::PUBLIC_KEY_HASH_OFFSET].as_chunks::<4>().0)
         {
             *value = u32::from_le_bytes(*bytes);
-            if *value >= Q as u32 {
+            if *value >= crate::params::Q as u32 {
                 return Err(Error::InvalidEncoding);
             }
         }

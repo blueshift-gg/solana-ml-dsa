@@ -2309,7 +2309,12 @@ fn verify_prepared_87() {
 /// The 20-bit `z` norm check (ML-DSA-65/87), before any hashing.
 #[svm_test(error = ProgramError::Custom(1))]
 fn reject_out_of_norm_z_87() -> u64 {
-    let mut signature = SIGNATURE_87;
+    // 4627 bytes do not fit a 4 KB stack frame: build it in the heap region.
+    const HEAP: *mut u8 = 0x3_0000_0000 as *mut u8;
+    // SAFETY: the SBPF heap region is 32 KB of writable memory owned by this
+    // invocation; the signature fits.
+    let signature = unsafe { core::slice::from_raw_parts_mut(HEAP, SIGNATURE_87.len()) };
+    signature.copy_from_slice(&SIGNATURE_87);
     // First z coefficient's 20-bit field set to 0 → coefficient γ1 ≥ γ1 − β.
     signature[64] = 0;
     signature[65] = 0;
@@ -2317,7 +2322,7 @@ fn reject_out_of_norm_z_87() -> u64 {
     let out = black_box(&KEY_87).verify_with_context(
         black_box(&MESSAGE_87),
         black_box(&CONTEXT),
-        Signature::ref_from_bytes(black_box(&signature)).unwrap(),
+        Signature::ref_from_bytes(black_box(&*signature)).unwrap(),
     );
     black_box(out).is_err() as u64
 }
