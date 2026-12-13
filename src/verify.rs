@@ -118,7 +118,9 @@ impl<S: Scheme> PreparedVerifyingKey<S> {
     /// residue and stays within the arithmetic's range. Which key they are is
     /// the caller's to bind, as with a public key: the bytes
     /// [`VerifyingKey::prepare_into`] wrote, for the same [`Scheme`], in an
-    /// account only the caller's program writes.
+    /// account only the caller's program writes. Bytes anyone else chose are
+    /// unsafe to verify against: an all-zero key accepts a forgery for any
+    /// message.
     #[allow(unsafe_code)]
     pub fn ref_from_bytes(bytes: &[u8]) -> Result<&Self, Error> {
         if bytes.len() != Self::BYTE_LEN {
@@ -235,7 +237,7 @@ fn mu<S: Scheme>(tr: &[u8; TRBYTES], m_prime: &[&[u8]]) -> [u8; CRHBYTES] {
         s.squeeze(&mut mu);
         mu
     }
-    if turbo::<S>() {
+    if const { turbo::<S>() } {
         hash::<true>(tr, m_prime)
     } else {
         hash::<false>(tr, m_prime)
@@ -375,7 +377,7 @@ impl<S: Scheme> VerifyingKey<S> {
         let mut p = Poly::ZERO;
         if j < S::L {
             let nonce = ((i << 8) + j) as u16;
-            if turbo::<S>() {
+            if const { turbo::<S>() } {
                 p.uniform::<true>(rho, nonce);
             } else {
                 p.uniform::<false>(rho, nonce);
@@ -400,7 +402,7 @@ impl<S: Scheme> VerifyingKey<S> {
             s.squeeze(&mut tr);
             tr
         }
-        if turbo::<S>() {
+        if const { turbo::<S>() } {
             hash::<true>(self.encoded())
         } else {
             hash::<false>(self.encoded())
@@ -505,7 +507,7 @@ impl<S: Scheme> Signature<S> {
     fn verify_mu(&self, key: &impl Key<S>, mu: &[u8; CRHBYTES]) -> Result<(), Error> {
         let counts = codec::hint_counts::<S>(self.hints()).ok_or(Error::InvalidSignature)?;
         let z = [&Poly::ZERO; MAX_L];
-        if turbo::<S>() {
+        if const { turbo::<S>() } {
             self.with_z::<true>(key, mu, &counts, z, 0)
         } else {
             self.with_z::<false>(key, mu, &counts, z, 0)
@@ -589,10 +591,9 @@ impl<S: Scheme> Signature<S> {
 
 impl<S: Scheme> Clone for VerifyingKey<S> {
     fn clone(&self) -> Self {
-        *self
+        Self(self.0)
     }
 }
-impl<S: Scheme> Copy for VerifyingKey<S> {}
 impl<S: Scheme> PartialEq for VerifyingKey<S> {
     fn eq(&self, other: &Self) -> bool {
         self.0 == other.0
@@ -606,10 +607,9 @@ impl<S: Scheme> fmt::Debug for VerifyingKey<S> {
 }
 impl<S: Scheme> Clone for Signature<S> {
     fn clone(&self) -> Self {
-        *self
+        Self(self.0)
     }
 }
-impl<S: Scheme> Copy for Signature<S> {}
 impl<S: Scheme> PartialEq for Signature<S> {
     fn eq(&self, other: &Self) -> bool {
         self.0 == other.0
@@ -634,9 +634,9 @@ impl<S: Scheme> TryFrom<&[u8]> for Signature<S> {
         Self::ref_from_bytes(bytes).cloned()
     }
 }
-/// Decodes an owned copy on a host, checking that every coefficient is a
-/// standard representative. This does not authenticate its derivation from
-/// a public key; on chain, borrow with [`PreparedVerifyingKey::ref_from_bytes`].
+/// Decodes an owned copy on a host, from bytes at any alignment; any bytes
+/// of the length are a key, as for [`PreparedVerifyingKey::ref_from_bytes`].
+/// On chain, borrow with that instead.
 #[cfg(not(target_os = "solana"))]
 impl<S: Scheme> TryFrom<&[u8]> for PreparedVerifyingKey<S> {
     type Error = Error;
@@ -652,9 +652,6 @@ impl<S: Scheme> TryFrom<&[u8]> for PreparedVerifyingKey<S> {
             .zip(bytes[..Self::PUBLIC_KEY_HASH_OFFSET].as_chunks::<4>().0)
         {
             *value = u32::from_le_bytes(*bytes);
-            if *value >= crate::params::Q as u32 {
-                return Err(Error::InvalidEncoding);
-            }
         }
         out.tr
             .copy_from_slice(&bytes[Self::PUBLIC_KEY_HASH_OFFSET..]);

@@ -21,14 +21,17 @@ pub use scheme::{
 pub use verify::{PreparedPoly, PreparedVerifyingKey, Signature, VerifyingKey};
 
 /// Signature verification failure.
+///
+/// Every outcome that depends on a signature's or key's content is
+/// [`InvalidSignature`](Self::InvalidSignature); the other variants describe
+/// only the shape of the caller's inputs (lengths, alignment, indices,
+/// context length), so an error says nothing about why a forgery failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     /// The context string exceeds 255 bytes (FIPS 204 Algorithm 3).
     ContextTooLong,
     /// An encoded value or output buffer has the wrong length.
     InvalidLength,
-    /// A prepared coefficient is not a canonical representative modulo Q.
-    InvalidEncoding,
     /// Prepared storage must be aligned to four bytes.
     InvalidAlignment,
     /// A prepared polynomial index must be below `k(ℓ + 1)`.
@@ -42,7 +45,6 @@ impl core::fmt::Display for Error {
         f.write_str(match self {
             Self::ContextTooLong => "context exceeds 255 bytes",
             Self::InvalidLength => "invalid byte length",
-            Self::InvalidEncoding => "noncanonical prepared coefficient",
             Self::InvalidAlignment => "prepared storage must be four-byte aligned",
             Self::InvalidIndex => "prepared polynomial index out of range",
             Self::InvalidSignature => "invalid signature",

@@ -6,7 +6,7 @@ use crate::params::*;
 use crate::reduce::{QINV64, plantard};
 use crate::rounding::w1_coefficient;
 use crate::scheme::*;
-use crate::verify::{INVNTT_SCALE, PreparedPoly, PreparedVerifyingKey, Signature, VerifyingKey};
+use crate::verify::{INVNTT_SCALE, PreparedVerifyingKey, Signature, VerifyingKey};
 
 /// PQClean `montgomery_reduce`, the reference the Plantard pins compare
 /// against. The `(uint64_t)a * QINV` truncation to `int32_t` is spelled
@@ -91,23 +91,8 @@ fn table_1<S: Scheme>(eta: i64, lambda: usize) {
     assert!(w1_bytes::<S>() <= MAX_W1_BYTES);
     // §7.2: t1 has bitlen(q − 1) − d = 10 bits per coefficient.
     assert_eq!(POLYT1_PACKEDBYTES, 32 * (23 - D as usize));
-    assert_eq!(
-        VerifyingKey::<S>::BYTE_LEN,
-        SEEDBYTES + S::K * POLYT1_PACKEDBYTES
-    );
-    assert_eq!(
-        Signature::<S>::BYTE_LEN,
-        S::C_TILDE_BYTES + S::L * z_bytes::<S>() + hint_bytes::<S>()
-    );
-    // The prepared key is its k(ℓ + 1) polynomials, then `tr`.
-    assert_eq!(
-        PreparedVerifyingKey::<S>::PUBLIC_KEY_HASH_OFFSET,
-        S::K * (S::L + 1) * size_of::<PreparedPoly>()
-    );
-    assert_eq!(
-        PreparedVerifyingKey::<S>::BYTE_LEN,
-        PreparedVerifyingKey::<S>::PUBLIC_KEY_HASH_OFFSET + TRBYTES
-    );
+    // The byte lengths are checked at compile time, in `scheme.rs`.
+    assert_eq!(SEEDBYTES, 32);
 }
 
 #[test]

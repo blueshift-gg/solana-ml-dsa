@@ -20,11 +20,10 @@ fn prepared_encoding_matches_shared_fixture() {
     assert_eq!(prepared.as_bytes(), expected);
     let decoded = Key44::try_from(expected.as_slice()).unwrap();
     assert_eq!(decoded.as_bytes(), prepared.as_bytes());
-    let invalid = [255; Key44::BYTE_LEN];
-    assert!(matches!(
-        Key44::try_from(&invalid[..]),
-        Err(Error::InvalidEncoding)
-    ));
+    assert_eq!(
+        Key44::try_from(&expected[1..]).err(),
+        Some(Error::InvalidLength)
+    );
 
     // The key is its 20 polynomials, one after another: built whole or a
     // polynomial at a time, it is the same bytes.

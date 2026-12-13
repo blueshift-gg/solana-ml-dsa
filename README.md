@@ -128,6 +128,8 @@ Breaking:
   the key, where the prepared key's `public_key_hash` borrows its cache.
 - `PreparedVerifyingKey::from_bytes` is removed: decode an owned copy with
   `TryFrom<&[u8]>`, borrow one with `ref_from_bytes`.
+- `Error::InvalidEncoding` is removed: `TryFrom<&[u8]>` accepts any bytes of
+  the length, as `ref_from_bytes` always has.
 
 Unchanged: ML-DSA-44 encodings, prepared keys included (bytes prepared by
 0.2.0 verify under 0.3.0), and its compute units, within 50 CU.

@@ -170,3 +170,20 @@ pub(crate) const fn w1_bytes<S: Scheme>() -> usize {
 pub(crate) const fn hint_bytes<S: Scheme>() -> usize {
     S::OMEGA + S::K
 }
+
+// Each set's array types are its §7.2 lengths, and byte arrays: the key and
+// signature types view them in place at alignment 1, and the prepared key
+// is its `k(ℓ + 1)` polynomials with no padding.
+const fn lengths<S: Scheme>() {
+    assert!(size_of::<S::PublicKey>() == 32 + 320 * S::K);
+    assert!(
+        size_of::<S::Signature>() == S::C_TILDE_BYTES + S::L * z_bytes::<S>() + hint_bytes::<S>()
+    );
+    assert!(align_of::<S::PublicKey>() == 1 && align_of::<S::Signature>() == 1);
+    assert!(size_of::<S::Rows>() == S::K * (S::L + 1) * size_of::<PreparedPoly>());
+}
+const _: () = {
+    lengths::<MlDsa44>();
+    lengths::<MlDsa65>();
+    lengths::<MlDsa87>();
+};
