@@ -6,19 +6,18 @@ use crate::verify::PreparedPoly;
 use core::fmt::Debug;
 use core::marker::PhantomData;
 
-/// What the public traits do not show: how the hash runs, and how a
-/// prepared key is laid out. Unnameable outside the crate, so no other type
-/// can implement [`Hash`] or [`Scheme`].
-pub(crate) mod sealed {
-    pub trait Hash {
-        /// TurboSHAKE's 12 Keccak rounds instead of SHAKE's 24.
-        const TURBO: bool;
-    }
+// What the public traits do not show: how the hash runs and how a prepared
+// key is laid out. `pub` in this private module: nameable here, not outside,
+// so no other crate can implement `Hash` or `Scheme`.
 
-    pub trait Scheme {
-        /// The prepared matrix: `[PreparedPoly; k(ℓ + 1)]`.
-        type Rows;
-    }
+/// TurboSHAKE's 12 Keccak rounds instead of SHAKE's 24.
+pub trait SealedHash {
+    const TURBO: bool;
+}
+
+/// The prepared matrix: `[PreparedPoly; k(ℓ + 1)]`.
+pub trait SealedScheme {
+    type Rows;
 }
 
 /// The hash behind FIPS 204's `H` (SHAKE256) and `G` (SHAKE128): [`Shake`]
@@ -27,7 +26,7 @@ pub(crate) mod sealed {
 /// Sealed: verification runs on [`solana_shake`]'s Keccak, reading
 /// `ExpandA`'s samples straight from the sponge's lanes and preparing keys in
 /// `const fn`s.
-pub trait Hash: sealed::Hash {}
+pub trait Hash: SealedHash {}
 
 /// SHAKE128/256: FIPS 204 as published.
 pub struct Shake;
@@ -38,10 +37,10 @@ pub struct Shake;
 /// [TypeScript package](https://github.com/blueshift-gg/solana-ml-dsa/tree/main/packages/ml-dsa).
 pub struct TurboShake;
 
-impl sealed::Hash for Shake {
+impl SealedHash for Shake {
     const TURBO: bool = false;
 }
-impl sealed::Hash for TurboShake {
+impl SealedHash for TurboShake {
     const TURBO: bool = true;
 }
 impl Hash for Shake {}
@@ -50,7 +49,7 @@ impl Hash for TurboShake {}
 /// An ML-DSA parameter set and the [`Hash`] it runs on.
 ///
 /// Sealed: the key and signature types view these byte arrays in place.
-pub trait Scheme: sealed::Scheme {
+pub trait Scheme: SealedScheme {
     /// The hash.
     type Hash: Hash;
     /// Rows `k` of `A`.
@@ -93,7 +92,7 @@ pub type TurboMlDsa87 = MlDsa87<TurboShake>;
 
 const Q: i64 = crate::params::Q;
 
-impl<H: Hash> sealed::Scheme for MlDsa44<H> {
+impl<H: Hash> SealedScheme for MlDsa44<H> {
     type Rows = [PreparedPoly; 20];
 }
 
@@ -111,7 +110,7 @@ impl<H: Hash> Scheme for MlDsa44<H> {
     type Signature = [u8; 2420];
 }
 
-impl<H: Hash> sealed::Scheme for MlDsa65<H> {
+impl<H: Hash> SealedScheme for MlDsa65<H> {
     type Rows = [PreparedPoly; 36];
 }
 
@@ -129,7 +128,7 @@ impl<H: Hash> Scheme for MlDsa65<H> {
     type Signature = [u8; 3309];
 }
 
-impl<H: Hash> sealed::Scheme for MlDsa87<H> {
+impl<H: Hash> SealedScheme for MlDsa87<H> {
     type Rows = [PreparedPoly; 64];
 }
 

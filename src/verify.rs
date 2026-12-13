@@ -5,7 +5,9 @@
 use crate::Error;
 use crate::params::{CONTEXT_MAX_LEN, CRHBYTES, N, POLYT1_PACKEDBYTES, Q, SEEDBYTES, TRBYTES};
 use crate::poly::Poly;
-use crate::scheme::{MAX_K, MAX_L, MAX_W1_BYTES, Scheme, hint_bytes, sealed, w1_bytes, z_bytes};
+use crate::scheme::{
+    MAX_K, MAX_L, MAX_W1_BYTES, Scheme, SealedHash, SealedScheme, hint_bytes, w1_bytes, z_bytes,
+};
 use crate::{codec, reduce};
 use core::fmt;
 use solana_shake::Shake as Keccak;
@@ -18,7 +20,7 @@ const NEG_F_PLANTARD: u64 = reduce::plantard_constant(-INVNTT_SCALE);
 
 /// Whether `S` runs on TurboSHAKE.
 const fn turbo<S: Scheme>() -> bool {
-    <S::Hash as sealed::Hash>::TURBO
+    <S::Hash as SealedHash>::TURBO
 }
 
 /// The bytes of `value`.
@@ -72,7 +74,7 @@ pub struct Signature<S: Scheme>(S::Signature);
 pub struct PreparedVerifyingKey<S: Scheme> {
     /// `−f · (Â_i0, …, Â_i(ℓ−1), NTT(t1_i · 2^d))` for each row `i`,
     /// standard representatives.
-    rows: <S as sealed::Scheme>::Rows,
+    rows: <S as SealedScheme>::Rows,
     tr: [u8; TRBYTES],
 }
 
@@ -190,8 +192,8 @@ impl<S: Scheme> PreparedVerifyingKey<S> {
         // SAFETY: `Rows` is an array of `PreparedPoly`.
         unsafe {
             core::slice::from_raw_parts(
-                &self.rows as *const <S as sealed::Scheme>::Rows as *const PreparedPoly,
-                size_of::<<S as sealed::Scheme>::Rows>() / size_of::<PreparedPoly>(),
+                &self.rows as *const <S as SealedScheme>::Rows as *const PreparedPoly,
+                size_of::<<S as SealedScheme>::Rows>() / size_of::<PreparedPoly>(),
             )
         }
     }
@@ -201,8 +203,8 @@ impl<S: Scheme> PreparedVerifyingKey<S> {
         // SAFETY: as in `polys`; the borrow is exclusive.
         unsafe {
             core::slice::from_raw_parts_mut(
-                &mut self.rows as *mut <S as sealed::Scheme>::Rows as *mut PreparedPoly,
-                size_of::<<S as sealed::Scheme>::Rows>() / size_of::<PreparedPoly>(),
+                &mut self.rows as *mut <S as SealedScheme>::Rows as *mut PreparedPoly,
+                size_of::<<S as SealedScheme>::Rows>() / size_of::<PreparedPoly>(),
             )
         }
     }
