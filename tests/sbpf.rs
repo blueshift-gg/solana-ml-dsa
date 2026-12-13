@@ -2306,6 +2306,22 @@ fn verify_prepared_87() {
     assert!(out.is_ok());
 }
 
+/// The 20-bit `z` norm check (ML-DSA-65/87), before any hashing.
+#[svm_test(error = ProgramError::Custom(1))]
+fn reject_out_of_norm_z_87() -> u64 {
+    let mut signature = SIGNATURE_87;
+    // First z coefficient's 20-bit field set to 0 → coefficient γ1 ≥ γ1 − β.
+    signature[64] = 0;
+    signature[65] = 0;
+    signature[66] &= 0xF0;
+    let out = black_box(&KEY_87).verify_with_context(
+        black_box(&MESSAGE_87),
+        black_box(&CONTEXT),
+        Signature::ref_from_bytes(black_box(&signature)).unwrap(),
+    );
+    black_box(out).is_err() as u64
+}
+
 #[svm_test]
 fn verify_prepared_turbo_65() {
     let out = black_box(&TURBO_KEY_65).verify_with_context(

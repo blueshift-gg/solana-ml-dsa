@@ -49,9 +49,9 @@ fn verifies_through_every_key_path<S: Scheme<Hash = TurboShake>>(
     let signature = Signature::<S>::try_from(sig).unwrap();
     let prepared = key.prepare();
     assert_eq!(prepared.as_bytes(), compile_time.as_bytes());
-    assert_eq!(key.public_key_hash(), hash(&[pk]));
+    assert_eq!(key.compute_public_key_hash(), hash(&[pk]));
     let m_prime = [b"\x00\x0d", CONTEXT, MESSAGE].concat();
-    let mu = hash(&[&key.public_key_hash(), &m_prime]);
+    let mu = hash(&[&key.compute_public_key_hash(), &m_prime]);
     assert_eq!(
         key.verify_with_context(MESSAGE, CONTEXT, &signature),
         Ok(())

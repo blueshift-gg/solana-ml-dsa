@@ -310,14 +310,17 @@ impl<S: Scheme> VerifyingKey<S> {
         context: &[u8],
         signature: &Signature<S>,
     ) -> Result<(), Error> {
-        let tr = self.public_key_hash();
+        let tr = self.compute_public_key_hash();
         self.verify_mu(&message_mu::<S>(&tr, context, message)?, signature)
     }
 
     /// Verify a caller-framed `M′` (FIPS 204 Algorithm 8): the caller owns
     /// domain separation and context framing.
     pub fn verify_internal(&self, message: &[u8], signature: &Signature<S>) -> Result<(), Error> {
-        self.verify_mu(&mu::<S>(&self.public_key_hash(), &[message]), signature)
+        self.verify_mu(
+            &mu::<S>(&self.compute_public_key_hash(), &[message]),
+            signature,
+        )
     }
 
     /// ExternalMu-ML-DSA: verify from `μ = H(tr ‖ M′, 64)`. The caller must
@@ -347,7 +350,7 @@ impl<S: Scheme> VerifyingKey<S> {
             let _ = self.prepare_poly_into(index, &mut polys[index]);
             index += 1;
         }
-        out.tr = self.public_key_hash();
+        out.tr = self.compute_public_key_hash();
     }
 
     /// Prepares polynomial `index` of the `k(ℓ + 1)`, in the order they are
@@ -385,8 +388,10 @@ impl<S: Scheme> VerifyingKey<S> {
         Ok(())
     }
 
-    /// Compute the 64-byte public-key hash (`tr = H(pk, 64)`, FIPS 204 Algorithm 6 line 9).
-    pub const fn public_key_hash(&self) -> [u8; TRBYTES] {
+    /// Compute the 64-byte public-key hash (`tr = H(pk, 64)`, FIPS 204
+    /// Algorithm 6 line 9): one hash of the key. A prepared key caches it as
+    /// [`PreparedVerifyingKey::public_key_hash`].
+    pub const fn compute_public_key_hash(&self) -> [u8; TRBYTES] {
         const fn hash<const TURBO: bool>(pk: &[u8]) -> [u8; TRBYTES] {
             let mut s = Keccak::<256, TURBO>::new();
             s.absorb(pk);
@@ -584,9 +589,10 @@ impl<S: Scheme> Signature<S> {
 
 impl<S: Scheme> Clone for VerifyingKey<S> {
     fn clone(&self) -> Self {
-        Self(self.0)
+        *self
     }
 }
+impl<S: Scheme> Copy for VerifyingKey<S> {}
 impl<S: Scheme> PartialEq for VerifyingKey<S> {
     fn eq(&self, other: &Self) -> bool {
         self.0 == other.0
@@ -600,9 +606,10 @@ impl<S: Scheme> fmt::Debug for VerifyingKey<S> {
 }
 impl<S: Scheme> Clone for Signature<S> {
     fn clone(&self) -> Self {
-        Self(self.0)
+        *self
     }
 }
+impl<S: Scheme> Copy for Signature<S> {}
 impl<S: Scheme> PartialEq for Signature<S> {
     fn eq(&self, other: &Self) -> bool {
         self.0 == other.0
@@ -662,5 +669,10 @@ impl<S: Scheme> AsRef<[u8]> for VerifyingKey<S> {
 impl<S: Scheme> AsRef<[u8]> for Signature<S> {
     fn as_ref(&self) -> &[u8] {
         self.encoded()
+    }
+}
+impl<S: Scheme> AsRef<[u8]> for PreparedVerifyingKey<S> {
+    fn as_ref(&self) -> &[u8] {
+        self.as_bytes()
     }
 }

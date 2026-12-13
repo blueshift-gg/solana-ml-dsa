@@ -124,6 +124,8 @@ Breaking:
 - `PUBLIC_KEY_LEN` and `SIGNATURE_LEN` are `VerifyingKey::<S>::BYTE_LEN` and
   `Signature::<S>::BYTE_LEN`; `CONTEXT_MAX_LEN` is at the crate root.
   `PreparedVerifyingKey::as_bytes` returns a slice.
+- `VerifyingKey::public_key_hash` is `compute_public_key_hash`: it hashes
+  the key, where the prepared key's `public_key_hash` borrows its cache.
 - `PreparedVerifyingKey::from_bytes` is removed: decode an owned copy with
   `TryFrom<&[u8]>`, borrow one with `ref_from_bytes`.
 

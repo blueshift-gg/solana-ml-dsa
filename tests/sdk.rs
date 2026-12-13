@@ -7,6 +7,8 @@ use solana_ml_dsa::{
     Error, MlDsa44, MlDsa65, MlDsa87, PreparedPoly, PreparedVerifyingKey, Signature, VerifyingKey,
 };
 
+type Key44 = PreparedVerifyingKey<MlDsa44>;
+
 fn key() -> VerifyingKey<MlDsa44> {
     VerifyingKey::from_bytes(include_bytes!("fixtures/campaign.pk"))
 }
@@ -16,18 +18,18 @@ fn prepared_encoding_matches_shared_fixture() {
     let expected = std::fs::read("tests/fixtures/sdk-prepared.bin").unwrap();
     let prepared = key().prepare();
     assert_eq!(prepared.as_bytes(), expected);
-    let decoded = PreparedVerifyingKey::<MlDsa44>::try_from(expected.as_slice()).unwrap();
+    let decoded = Key44::try_from(expected.as_slice()).unwrap();
     assert_eq!(decoded.as_bytes(), prepared.as_bytes());
-    let invalid = [255; PreparedVerifyingKey::<MlDsa44>::BYTE_LEN];
+    let invalid = [255; Key44::BYTE_LEN];
     assert!(matches!(
-        PreparedVerifyingKey::<MlDsa44>::try_from(&invalid[..]),
+        Key44::try_from(&invalid[..]),
         Err(Error::InvalidEncoding)
     ));
 
     // The key is its 20 polynomials, one after another: built whole or a
     // polynomial at a time, it is the same bytes.
     let mut poly = PreparedPoly::ZERO;
-    let polys = expected[..PreparedVerifyingKey::<MlDsa44>::PUBLIC_KEY_HASH_OFFSET].chunks(1024);
+    let polys = expected[..Key44::PUBLIC_KEY_HASH_OFFSET].chunks(1024);
     assert_eq!(polys.len(), 20);
     for (index, expected) in polys.enumerate() {
         key().prepare_poly_into(index, &mut poly).unwrap();
