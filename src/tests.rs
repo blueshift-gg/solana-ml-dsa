@@ -388,8 +388,8 @@ fn every_bound_the_arithmetic_relies_on_holds() {
         e
     }
 
-    // z from any 18-bit encoding, c from SampleInBall.
-    let z_hat = forward([(GAMMA1 - (1 << 18) + 1, GAMMA1); N]);
+    // −z from any 18-bit encoding, c from SampleInBall.
+    let z_hat = forward([(-GAMMA1, (1 << 18) - 1 - GAMMA1); N]);
     let c_hat = forward([(-1, 1); N]);
     let z_max = z_hat
         .iter()

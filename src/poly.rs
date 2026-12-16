@@ -142,32 +142,86 @@ impl Poly {
         }
     }
 
-    /// `z` from 18-bit little-endian fields (four per nine bytes, at bit
-    /// offsets 0, 18, 36, 54), mapped to `γ1 − field`; returns true if some
-    /// coefficient has absolute value `≥ bound` (the reference's `chknorm`).
-    pub const fn z_unpack(&mut self, a: &[u8; POLYZ_PACKEDBYTES], bound: i64) -> bool {
-        let (fields, _) = a.as_chunks::<9>();
-        let mut bad = false;
-        let mut i = 0;
-        while i < N / 4 {
-            let [lo @ .., hi] = &fields[i];
-            let lo = u64::from_le_bytes(*lo);
-            let hi = *hi as u64;
-            let c0 = GAMMA1 - (lo & 0x3FFFF) as i64;
-            let c1 = GAMMA1 - ((lo >> 18) & 0x3FFFF) as i64;
-            let c2 = GAMMA1 - ((lo >> 36) & 0x3FFFF) as i64;
-            let c3 = GAMMA1 - (((lo >> 54) | (hi << 10)) & 0x3FFFF) as i64;
-            self.c[4 * i] = c0;
-            self.c[4 * i + 1] = c1;
-            self.c[4 * i + 2] = c2;
-            self.c[4 * i + 3] = c3;
-            bad |= norm_at_least(c0, bound)
-                || norm_at_least(c1, bound)
-                || norm_at_least(c2, bound)
-                || norm_at_least(c3, bound);
-            i += 1;
+    /// `NTT(−z)` from 18-bit little-endian fields (four per nine bytes, at
+    /// bit offsets 0, 18, 36, 54), where `z` is `γ1 − field`; returns true,
+    /// with `self` unspecified, if some coefficient has absolute value
+    /// `≥ bound` (the reference's `chknorm`).
+    ///
+    /// The sign is the cheaper one, `field − γ1` being one instruction on
+    /// the field in place, and costs nothing later: the rows multiply by a
+    /// constant that carries it back.
+    ///
+    /// The transform's first two layers take coefficients `j, j + 64,
+    /// j + 128, j + 192` together, the same field of four chunks sixteen
+    /// apart, so they are unpacked into registers and stored once, after
+    /// those layers, instead of stored, loaded and stored again. One pass
+    /// per field position: a pass reads each chunk once and shifts by a
+    /// constant.
+    pub const fn z_ntt(&mut self, a: &[u8; POLYZ_PACKEDBYTES], bound: i64) -> bool {
+        /// Field `R` of a chunk as a coefficient of `−z`. Fields 0 and 1 are cut
+        /// from the chunk's first eight bytes and 2 and 3 from its last
+        /// eight, where field 3 is the top 18 bits.
+        #[inline(always)]
+        const fn coefficient<const R: usize>(chunk: &[u8; 9]) -> i64 {
+            let [first @ .., _] = chunk;
+            let [_, last @ ..] = chunk;
+            let field = match R {
+                0 => u64::from_le_bytes(*first) & 0x3FFFF,
+                1 => (u64::from_le_bytes(*first) >> 18) & 0x3FFFF,
+                2 => (u64::from_le_bytes(*last) >> 28) & 0x3FFFF,
+                _ => u64::from_le_bytes(*last) >> 46,
+            };
+            field as i64 - GAMMA1
         }
-        bad
+        /// Coefficients `4i + R + {0, 64, 128, 192}` through [`ntt::top`];
+        /// false if one is out of bound.
+        #[inline(always)]
+        const fn group<const R: usize>(
+            c: &mut [i64; N],
+            chunks: &[[u8; 9]],
+            i: usize,
+            bound: i64,
+        ) -> bool {
+            let x0 = coefficient::<R>(&chunks[i]);
+            if norm_at_least(x0, bound) {
+                return false;
+            }
+            let x1 = coefficient::<R>(&chunks[i + 16]);
+            if norm_at_least(x1, bound) {
+                return false;
+            }
+            let x2 = coefficient::<R>(&chunks[i + 32]);
+            if norm_at_least(x2, bound) {
+                return false;
+            }
+            let x3 = coefficient::<R>(&chunks[i + 48]);
+            if norm_at_least(x3, bound) {
+                return false;
+            }
+            let j = 4 * i + R;
+            [c[j], c[j + 64], c[j + 128], c[j + 192]] = ntt::top([x0, x1, x2, x3]);
+            true
+        }
+        #[inline(always)]
+        const fn pass<const R: usize>(c: &mut [i64; N], chunks: &[[u8; 9]], bound: i64) -> bool {
+            let mut i = 0;
+            while i < N / 16 {
+                if !(group::<R>(c, chunks, i, bound) && group::<R>(c, chunks, i + 1, bound)) {
+                    return false;
+                }
+                i += 2;
+            }
+            true
+        }
+        let (chunks, _) = a.as_chunks::<9>();
+        let good = pass::<0>(&mut self.c, chunks, bound)
+            && pass::<1>(&mut self.c, chunks, bound)
+            && pass::<2>(&mut self.c, chunks, bound)
+            && pass::<3>(&mut self.c, chunks, bound);
+        if good {
+            ntt::after_top(&mut self.c);
+        }
+        !good
     }
 
     /// Standard representatives of `c[k] · m`, written into a prepared
@@ -185,9 +239,9 @@ impl Poly {
         }
     }
 
-    /// One row of `Â∘ẑ − ĉ∘t̂1` from its prepared row, as the inverse
-    /// transform's input: `self[k]` is the phase of
-    /// `(Σ_j row[j][k]·z[j][k] − c[k]·row[4][k]) · (−2^-64)`.
+    /// One row of `Â∘ẑ − ĉ∘t̂1` from its prepared row and `z = NTT(−z_j)`
+    /// ([`Poly::z_ntt`]), as the inverse transform's input: `self[k]` is the
+    /// phase of `−(Σ_j row[j][k]·z[j][k] + c[k]·row[4][k]) · (−2^-64)`.
     ///
     /// The reference reduces each product; reduction is linear modulo Q, so
     /// the sum's phase is congruent up to a constant factor the prepared
@@ -203,8 +257,8 @@ impl Poly {
                 + row[1].0[k] as i64 * z[1].c[k]
                 + row[2].0[k] as i64 * z[2].c[k]
                 + row[3].0[k] as i64 * z[3].c[k]
-                - c.c[k] * row[4].0[k] as i64;
-            phase(acc, QINV64)
+                + c.c[k] * row[4].0[k] as i64;
+            phase(acc, QINV64.wrapping_neg())
         }
         let mut k = 0;
         while k < N {
@@ -216,24 +270,15 @@ impl Poly {
         }
     }
 
-    /// `self[k] += a[k] · z[k]` in 64 bits, no reduction: one matrix
-    /// polynomial's contribution to a row, for the raw-key path that expands
-    /// `Â` one polynomial at a time. `a` is a sampled polynomial in `[0, Q)`,
-    /// `z` a transform output below 2^26 in absolute value; four such terms
-    /// and the `t1` term stay below 2^52.
-    pub const fn add_products(&mut self, a: &Poly, z: &Poly) {
+    /// `self[k] += a[k] · b[k]` in 64 bits, no reduction: one term of a
+    /// row, for the raw-key path that expands `Â` one polynomial at a time.
+    /// Either a sampled polynomial in `[0, Q)` times `NTT(−z_j)`, or
+    /// `NTT(t1 · 2^d)` times `ĉ`, transform outputs below 2^27 in absolute
+    /// value: the five terms of a row stay below 2^53.
+    pub const fn add_products(&mut self, a: &Poly, b: &Poly) {
         let mut k = 0;
         while k < N {
-            self.c[k] += a.c[k] * z.c[k];
-            k += 1;
-        }
-    }
-
-    /// `self[k] -= c[k] · t[k]` in 64 bits: the `ĉ ∘ t̂1` term of a row.
-    pub const fn sub_products(&mut self, c: &Poly, t: &Poly) {
-        let mut k = 0;
-        while k < N {
-            self.c[k] -= c.c[k] * t.c[k];
+            self.c[k] += a.c[k] * b.c[k];
             k += 1;
         }
     }
@@ -241,8 +286,9 @@ impl Poly {
     /// Turn an accumulated row into the inverse transform's input, with
     /// the factor the prepared tables carry applied here instead:
     /// `self[k] ← phase(plantard(self[k], QINV64), m_plantard)`, the phase
-    /// of `self[k] · (−2^-64) · m`. With `m = −f` this is the residue the
-    /// prepared-key row holds (`PreparedVerifyingKey`).
+    /// of `self[k] · (−2^-64) · m`. The accumulator is the row negated, so
+    /// with `m = f` this is the residue the prepared-key row holds
+    /// (`PreparedVerifyingKey`).
     pub const fn reduce_row(&mut self, m_plantard: u64) {
         let mut k = 0;
         while k < N {

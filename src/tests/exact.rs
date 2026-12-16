@@ -152,7 +152,7 @@ fn reference_row(
 }
 
 /// The crate's pipeline on the same inputs: tables scaled by `−f`, `z`
-/// through `z_unpack` (from packed 18-bit fields) and `ntt`, `c` through
+/// through `z_ntt` (from packed 18-bit fields), `c` through
 /// `ntt`, then `row_lazy`, `invntt`, `finish_row`.
 fn optimised_row(
     a: &[[i128; N]; L],
@@ -186,8 +186,7 @@ fn optimised_row(
     for j in 0..L {
         // A bound of γ1 + 1 admits every encodable coefficient: the oracle
         // covers the arithmetic, not the norm check.
-        let _ = z_hat[j].z_unpack(&z_packed[j], GAMMA1 + 1);
-        z_hat[j].ntt();
+        let _ = z_hat[j].z_ntt(&z_packed[j], GAMMA1 + 1);
     }
     let mut c_hat = Poly::ZERO;
     for (dst, &src) in c_hat.c.iter_mut().zip(c) {
