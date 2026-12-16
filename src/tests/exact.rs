@@ -162,6 +162,10 @@ fn optimised_row(
     bits: &[u64; 4],
     lift: bool,
 ) -> [u8; 192] {
+    let hints: Vec<u8> = (0..N)
+        .filter(|k| (bits[k / 64] >> (k % 64)) & 1 == 1)
+        .map(|k| k as u8)
+        .collect();
     // Lifted, a word is the largest 32-bit value with the same residue.
     let scale = |v: i128| {
         let r = modq(v * -F) as u32;
@@ -194,7 +198,7 @@ fn optimised_row(
     w.row_lazy(&row, [&z_hat[0], &z_hat[1], &z_hat[2], &z_hat[3]], &c_hat);
     w.invntt();
     let mut out = [0u8; 192];
-    w.finish_row(bits, &mut out);
+    w.finish_row(&hints, &mut out);
     out
 }
 
@@ -293,9 +297,9 @@ fn boundary_rows_match_exact_arithmetic() {
 }
 
 #[test]
-fn hint_bitmap_matches_the_encoding() {
-    // A hint block with indices in every polynomial maps to the bits the
-    // exact oracle reads.
+fn row_hints_match_the_encoding() {
+    // A hint block with indices in every polynomial gives each polynomial
+    // its own list.
     let mut hints = [0u8; 84];
     let lists: [Vec<u8>; K] = [vec![0, 1, 255], vec![7], vec![], vec![3, 64, 128, 200]];
     let mut k = 0;
@@ -308,11 +312,7 @@ fn hint_bitmap_matches_the_encoding() {
     }
     let counts = codec::hint_counts(&hints).unwrap();
     for (i, list) in lists.iter().enumerate() {
-        let bits = codec::hint_bitmap(&hints, &counts, i);
-        for idx in 0..N {
-            let set = (bits[idx / 64] >> (idx % 64)) & 1 == 1;
-            assert_eq!(set, list.contains(&(idx as u8)), "poly {i}, index {idx}");
-        }
+        assert_eq!(codec::row_hints(&hints, &counts, i), list, "poly {i}");
     }
 }
 

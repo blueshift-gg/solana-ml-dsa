@@ -249,22 +249,36 @@ impl Poly {
         }
     }
 
-    /// `w1Encode(UseHint(h, w))` for one row in one pass. The inverse
-    /// transform's outputs are already standard representatives. The
-    /// reference runs these as separate passes; the values are the same.
-    pub const fn finish_row(&self, bits: &[u64; 4], out: &mut [u8; POLYW1_PACKEDBYTES]) {
+    /// `w1Encode(UseHint(h, w))` for one row. The inverse transform's outputs
+    /// are already standard representatives, and `hints` are the row's hint
+    /// indices, strictly increasing. At most `ω` indices occur in a
+    /// signature, so every coefficient is first encoded as if it had no hint,
+    /// and each hinted one then flips its field by the difference the hint
+    /// makes: the common case costs the high bits alone.
+    pub const fn finish_row(&self, hints: &[u8], out: &mut [u8; POLYW1_PACKEDBYTES]) {
         let mut i = 0;
         while i < N / 4 {
             let k = 4 * i;
-            let word = bits[k / 64] >> (k % 64);
-            let w0 = w1_coefficient(self.c[k], word & 1 == 1);
-            let w1 = w1_coefficient(self.c[k + 1], (word >> 1) & 1 == 1);
-            let w2 = w1_coefficient(self.c[k + 2], (word >> 2) & 1 == 1);
-            let w3 = w1_coefficient(self.c[k + 3], (word >> 3) & 1 == 1);
+            let w0 = w1_coefficient(self.c[k], false);
+            let w1 = w1_coefficient(self.c[k + 1], false);
+            let w2 = w1_coefficient(self.c[k + 2], false);
+            let w3 = w1_coefficient(self.c[k + 3], false);
             out[3 * i] = w0 as u8 | (w1 << 6) as u8;
             out[3 * i + 1] = (w1 >> 2) as u8 | (w2 << 4) as u8;
             out[3 * i + 2] = (w2 >> 4) as u8 | (w3 << 2) as u8;
             i += 1;
+        }
+        let mut h = 0;
+        while h < hints.len() {
+            let k = hints[h] as usize;
+            let a = self.c[k];
+            // Field `k % 4` of the three bytes that hold coefficients `4i..4i + 4`.
+            let delta =
+                ((w1_coefficient(a, true) ^ w1_coefficient(a, false)) as u32) << (6 * (k % 4));
+            out[3 * (k / 4)] ^= delta as u8;
+            out[3 * (k / 4) + 1] ^= (delta >> 8) as u8;
+            out[3 * (k / 4) + 2] ^= (delta >> 16) as u8;
+            h += 1;
         }
     }
 }

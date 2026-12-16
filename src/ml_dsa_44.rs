@@ -518,7 +518,7 @@ impl Signature {
         key.row(&mut w, i, z, c_hat);
         w.invntt();
         let mut packed = [0u8; POLYW1_PACKEDBYTES];
-        w.finish_row(&codec::hint_bitmap(&self.hints, counts, i), &mut packed);
+        w.finish_row(codec::row_hints(&self.hints, counts, i), &mut packed);
         s.absorb(&packed);
     }
 

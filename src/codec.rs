@@ -1,6 +1,6 @@
 //! Hint decoding (FIPS 204 Algorithm 21, as PQClean `unpack_sig`): the
-//! checks that make the encoding unique, then a bitmap per polynomial, so
-//! hints never become polynomials.
+//! checks that make the encoding unique, then the strictly increasing index
+//! list of each polynomial, so hints never become polynomials.
 
 use crate::params::{K, OMEGA, POLYVECH_PACKEDBYTES};
 
@@ -30,12 +30,13 @@ pub fn hint_counts(hints: &[u8; POLYVECH_PACKEDBYTES]) -> Option<[u8; K]> {
     Some(counts)
 }
 
-/// The hint bits of polynomial `i` as a 256-bit map.
-pub fn hint_bitmap(hints: &[u8; POLYVECH_PACKEDBYTES], counts: &[u8; K], i: usize) -> [u64; 4] {
+/// The hint indices of polynomial `i`, strictly increasing once
+/// [`hint_counts`] has accepted the block.
+pub fn row_hints<'a>(
+    hints: &'a [u8; POLYVECH_PACKEDBYTES],
+    counts: &[u8; K],
+    i: usize,
+) -> &'a [u8] {
     let start = if i == 0 { 0 } else { counts[i - 1] as usize };
-    let mut bits = [0u64; 4];
-    for &idx in &hints[start..counts[i] as usize] {
-        bits[idx as usize / 64] |= 1 << (idx % 64);
-    }
-    bits
+    &hints[start..counts[i] as usize]
 }
