@@ -266,7 +266,19 @@ impl Poly {
             self.c[k + 1] = at(row, z, c, k + 1);
             self.c[k + 2] = at(row, z, c, k + 2);
             self.c[k + 3] = at(row, z, c, k + 3);
-            k += 4;
+            self.c[k + 4] = at(row, z, c, k + 4);
+            self.c[k + 5] = at(row, z, c, k + 5);
+            self.c[k + 6] = at(row, z, c, k + 6);
+            self.c[k + 7] = at(row, z, c, k + 7);
+            self.c[k + 8] = at(row, z, c, k + 8);
+            self.c[k + 9] = at(row, z, c, k + 9);
+            self.c[k + 10] = at(row, z, c, k + 10);
+            self.c[k + 11] = at(row, z, c, k + 11);
+            self.c[k + 12] = at(row, z, c, k + 12);
+            self.c[k + 13] = at(row, z, c, k + 13);
+            self.c[k + 14] = at(row, z, c, k + 14);
+            self.c[k + 15] = at(row, z, c, k + 15);
+            k += 16;
         }
     }
 
