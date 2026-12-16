@@ -4,7 +4,7 @@
 use crate::ml_dsa_44::{PreparedPoly, PreparedVerifyingKey};
 use crate::ntt::{PLANTARD, ZETAS};
 use crate::params::*;
-use crate::reduce::{QINV64, plantard};
+use crate::reduce::{QINV64, plantard, plantard_canonical, plantard_constant};
 use crate::rounding::w1_coefficient;
 
 /// PQClean `montgomery_reduce`, the reference the Plantard pins compare
@@ -435,11 +435,49 @@ fn plantard_exhaustive_on_extreme_constants() {
     }
 }
 
+/// Canonical-output Plantard is the standard representative of the
+/// reference's twiddle product for every twiddle, negated or not, over
+/// `|a| ≤ 2^31` including both ends, and of `a · m` for any constant.
+#[test]
+fn canonical_plantard_is_the_standard_representative() {
+    let bound = 1i64 << 31;
+    let mut x = 0x9e37_79b9_7f4a_7c15u64;
+    let mut input = |i: usize| match i {
+        0 => -bound,
+        1 => bound,
+        2 => 0,
+        _ => (xorshift(&mut x) % (2 * bound as u64 + 1)) as i64 - bound,
+    };
+    for k in 1..N {
+        for i in 0..1000 {
+            let a = input(i);
+            let r = plantard_canonical(a, PLANTARD[k]);
+            let reference = montgomery_reduce(ZETAS[k] * a).rem_euclid(Q);
+            assert_eq!(r, reference, "k = {k}, a = {a}");
+            let r = plantard_canonical(a, PLANTARD[k].wrapping_neg());
+            let reference = montgomery_reduce(-ZETAS[k] * a).rem_euclid(Q);
+            assert_eq!(r, reference, "negated k = {k}, a = {a}");
+        }
+    }
+    for m in [0, 1, 2, Q / 2, Q - 1] {
+        let constant = plantard_constant(m);
+        for i in 0..20_000 {
+            let a = input(i);
+            let expected = (a as i128 * m as i128).rem_euclid(Q as i128) as i64;
+            assert_eq!(
+                plantard_canonical(a, constant),
+                expected,
+                "a = {a}, m = {m}"
+            );
+        }
+    }
+}
+
 /// The table-scaling constant multiplies by `−f` modulo Q over the inputs
 /// registration feeds it.
 #[test]
 fn table_scaling_constant_multiplies_by_minus_f() {
-    let m = crate::reduce::plantard_constant(-crate::ml_dsa_44::INVNTT_SCALE);
+    let m = plantard_constant(-crate::ml_dsa_44::INVNTT_SCALE);
     let mut x = 0x1234_5678_9abc_def1u64;
     for i in 0..200_000 {
         let a = match i {
@@ -449,7 +487,7 @@ fn table_scaling_constant_multiplies_by_minus_f() {
             3 => 1 << 26,
             _ => (xorshift(&mut x) % (1u64 << 27)) as i64 - (1 << 26),
         };
-        let r = crate::reduce::caddq(plantard(a, m));
+        let r = plantard_canonical(a, m);
         let expected =
             (a as i128 * -(crate::ml_dsa_44::INVNTT_SCALE as i128)).rem_euclid(Q as i128) as i64;
         assert_eq!(r, expected, "a = {a}");

@@ -8,7 +8,7 @@ use crate::ntt;
 use crate::params::{
     CTILDEBYTES, D, GAMMA1, N, POLYT1_PACKEDBYTES, POLYW1_PACKEDBYTES, POLYZ_PACKEDBYTES, Q, TAU,
 };
-use crate::reduce::{QINV64, caddq, plantard, reduce32};
+use crate::reduce::{QINV64, caddq, plantard, plantard_canonical, reduce32};
 use crate::rounding::w1_coefficient;
 use solana_shake::Shake;
 
@@ -172,15 +172,15 @@ impl Poly {
 
     /// Standard representatives of `c[k] · m`, written into a prepared
     /// polynomial; `m_plantard` is [`plantard_constant`]`(m)`. A
-    /// Plantard product rather than a `mod Q` of a 128-bit product: on
-    /// SBPF a 128-bit division is a software routine, and registration
-    /// does this 5,120 times. Inputs are the sampled matrix entries in
-    /// `[0, Q)` or `NTT(t1 · 2^d)` outputs below `2^26`, within Plantard's
-    /// `Q · 2^8`.
+    /// Plantard product with canonical output ([`plantard_canonical`])
+    /// rather than a `mod Q` of a 128-bit product: on SBPF a 128-bit
+    /// division is a software routine, and registration does this 5,120
+    /// times. Inputs are the sampled matrix entries in `[0, Q)` or
+    /// `NTT(t1 · 2^d)` outputs below `2^26`, within its `2^31`.
     pub const fn freeze_scaled_into(&self, m_plantard: u64, out: &mut PreparedPoly) {
         let mut k = 0;
         while k < N {
-            out.0[k] = caddq(plantard(self.c[k], m_plantard)) as u32;
+            out.0[k] = plantard_canonical(self.c[k], m_plantard) as u32;
             k += 1;
         }
     }
