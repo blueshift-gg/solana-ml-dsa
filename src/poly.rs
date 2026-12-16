@@ -8,8 +8,8 @@ use crate::ntt;
 use crate::params::{
     CTILDEBYTES, D, GAMMA1, N, POLYT1_PACKEDBYTES, POLYW1_PACKEDBYTES, POLYZ_PACKEDBYTES, Q, TAU,
 };
-use crate::reduce::{QINV64, plantard, plantard_canonical};
-use crate::rounding::w1_coefficient;
+use crate::reduce::{QINV64, canonical, phase, plantard, plantard_canonical};
+use crate::rounding::{w1_coefficient, w1_of_phase};
 use solana_shake::Shake;
 
 /// 256 coefficients.
@@ -185,15 +185,17 @@ impl Poly {
         }
     }
 
-    /// One row of `Â∘ẑ − ĉ∘t̂1` from its prepared row, reduced once:
-    /// `self[k] ≡ (Σ_j row[j][k]·z[j][k] − c[k]·row[4][k]) · (−2^-64)`, in
-    /// `[−(Q+1)/2, Q/2)`.
+    /// One row of `Â∘ẑ − ĉ∘t̂1` from its prepared row, as the inverse
+    /// transform's input: `self[k]` is the phase of
+    /// `(Σ_j row[j][k]·z[j][k] − c[k]·row[4][k]) · (−2^-64)`.
     ///
     /// The reference reduces each product; reduction is linear modulo Q, so
-    /// reducing the sum is congruent up to a constant factor the prepared
-    /// tables absorb. `a` and `t` are standard representatives, `z` and `c`
-    /// transform outputs below 2^27, so the sum is below 2^53, within the
-    /// reduction's `Q^2 · 2^16`.
+    /// the sum's phase is congruent up to a constant factor the prepared
+    /// tables absorb, and it is one multiplication. `z` and `c` are
+    /// transform outputs below 2^27, so for any 32-bit words in the row the
+    /// sum is below 2^62 and the phase error below 2^39, which the inverse
+    /// transform is pinned to recover from: words above Q act as their
+    /// residues.
     pub const fn row_lazy(&mut self, row: &[PreparedPoly; 5], z: [&Poly; 4], c: &Poly) {
         #[inline(always)]
         const fn at(row: &[PreparedPoly; 5], z: [&Poly; 4], c: &Poly, k: usize) -> i64 {
@@ -202,7 +204,7 @@ impl Poly {
                 + row[2].0[k] as i64 * z[2].c[k]
                 + row[3].0[k] as i64 * z[3].c[k]
                 - c.c[k] * row[4].0[k] as i64;
-            plantard(acc, QINV64)
+            phase(acc, QINV64)
         }
         let mut k = 0;
         while k < N {
@@ -236,33 +238,34 @@ impl Poly {
         }
     }
 
-    /// Reduce an accumulated row into the inverse transform's input, with
+    /// Turn an accumulated row into the inverse transform's input, with
     /// the factor the prepared tables carry applied here instead:
-    /// `self[k] ← plantard(plantard(self[k], QINV64), m_plantard)`, i.e.
-    /// `self[k] · (−2^-64) · m`. With `m = −f` this is congruent to the
-    /// prepared-key row (`PreparedVerifyingKey`), in `[−(Q+1)/2, Q/2)`.
+    /// `self[k] ← phase(plantard(self[k], QINV64), m_plantard)`, the phase
+    /// of `self[k] · (−2^-64) · m`. With `m = −f` this is the residue the
+    /// prepared-key row holds (`PreparedVerifyingKey`).
     pub const fn reduce_row(&mut self, m_plantard: u64) {
         let mut k = 0;
         while k < N {
-            self.c[k] = plantard(plantard(self.c[k], QINV64), m_plantard);
+            self.c[k] = phase(plantard(self.c[k], QINV64), m_plantard);
             k += 1;
         }
     }
 
-    /// `w1Encode(UseHint(h, w))` for one row. The inverse transform's outputs
-    /// are already standard representatives, and `hints` are the row's hint
-    /// indices, strictly increasing. At most `ω` indices occur in a
-    /// signature, so every coefficient is first encoded as if it had no hint,
-    /// and each hinted one then flips its field by the difference the hint
-    /// makes: the common case costs the high bits alone.
+    /// `w1Encode(UseHint(h, w))` for one row. The coefficients are the
+    /// inverse transform's phases, whose high bits need no residue
+    /// ([`w1_of_phase`]), and `hints` are the row's hint indices, strictly
+    /// increasing. At most `ω` indices occur in a signature, so every
+    /// coefficient is first encoded as if it had no hint, and each hinted
+    /// one then flips its field by the difference the hint makes, from its
+    /// standard representative: the common case costs the high bits alone.
     pub const fn finish_row(&self, hints: &[u8], out: &mut [u8; POLYW1_PACKEDBYTES]) {
         let mut i = 0;
         while i < N / 4 {
             let k = 4 * i;
-            let w0 = w1_coefficient(self.c[k], false);
-            let w1 = w1_coefficient(self.c[k + 1], false);
-            let w2 = w1_coefficient(self.c[k + 2], false);
-            let w3 = w1_coefficient(self.c[k + 3], false);
+            let w0 = w1_of_phase(self.c[k]);
+            let w1 = w1_of_phase(self.c[k + 1]);
+            let w2 = w1_of_phase(self.c[k + 2]);
+            let w3 = w1_of_phase(self.c[k + 3]);
             out[3 * i] = w0 as u8 | (w1 << 6) as u8;
             out[3 * i + 1] = (w1 >> 2) as u8 | (w2 << 4) as u8;
             out[3 * i + 2] = (w2 >> 4) as u8 | (w3 << 2) as u8;
@@ -271,7 +274,7 @@ impl Poly {
         let mut h = 0;
         while h < hints.len() {
             let k = hints[h] as usize;
-            let a = self.c[k];
+            let a = canonical(self.c[k]);
             // Field `k % 4` of the three bytes that hold coefficients `4i..4i + 4`.
             let delta =
                 ((w1_coefficient(a, true) ^ w1_coefficient(a, false)) as u32) << (6 * (k % 4));

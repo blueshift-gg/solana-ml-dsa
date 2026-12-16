@@ -223,7 +223,7 @@ fn mu<const TURBO: bool>(tr: &[u8; TRBYTES], m_prime: &[&[u8]]) -> [u8; CRHBYTES
 }
 
 /// A key in either form: how it yields row `i` of `Â∘ẑ − ĉ∘t̂1`, scaled by
-/// `−f` and reduced once, the inverse transform's input.
+/// `−f` and as phases, the inverse transform's input.
 trait Key<const TURBO: bool> {
     fn row(&self, w: &mut Poly, i: usize, z: [&Poly; L], c_hat: &Poly);
 }

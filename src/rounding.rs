@@ -2,7 +2,7 @@
 //! and 40, pinned against their definitions on every representative and
 //! both hint values in `tests.rs`.
 
-use crate::params::GAMMA2;
+use crate::params::{GAMMA2, Q};
 
 /// The `w1` coefficient of a standard representative `a` under hint `h`.
 ///
@@ -30,4 +30,27 @@ pub const fn w1_coefficient(a: i64, hint: bool) -> i64 {
     } else {
         a1 - 1
     }
+}
+
+/// The number of high-bits values, `(Q − 1) / 2γ2 = 44`.
+const BUCKETS: u64 = ((Q - 1) / (2 * GAMMA2)) as u64;
+
+/// The largest phase error [`w1_of_phase`] is exact under.
+#[cfg(test)]
+pub const W1_TOLERANCE: i64 = 1 << 33;
+
+/// `w1_coefficient(a, false)` from the phase of `a` (`reduce::phase`),
+/// without the residue: `HighBits(a) = ⌊44 · a / Q + 1/2⌋ mod 44`, and
+/// `a / Q` is what a phase holds, so it is the top of `44 · (phase +
+/// 2^64 / 88)` with the wrap modulo 44 being the phase's own modulo `2^64`.
+///
+/// The 44 values split the circle evenly where Decompose gives value 0 one
+/// residue more than the others. Each boundary still falls between the
+/// same two residues, at least `1/88` of their distance from either, which
+/// is `2^64 / 88Q > 2^34` in phase units; pinned on every residue in
+/// `tests.rs`.
+#[inline(always)]
+pub const fn w1_of_phase(p: i64) -> i64 {
+    let x = (p as u64).wrapping_add(u64::MAX / (2 * BUCKETS)) >> 32;
+    ((x * BUCKETS) >> 32) as i64
 }
