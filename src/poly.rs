@@ -8,7 +8,7 @@ use crate::ntt;
 use crate::params::{
     CTILDEBYTES, D, GAMMA1, N, POLYT1_PACKEDBYTES, POLYW1_PACKEDBYTES, POLYZ_PACKEDBYTES, Q, TAU,
 };
-use crate::reduce::{QINV64, caddq, plantard, plantard_canonical, reduce32};
+use crate::reduce::{QINV64, plantard, plantard_canonical};
 use crate::rounding::w1_coefficient;
 use solana_shake::Shake;
 
@@ -249,19 +249,18 @@ impl Poly {
         }
     }
 
-    /// `w1Encode(UseHint(h, w))` for one row in one pass; `reduce32` then
-    /// `caddq` make each inverse-transform output a standard representative
-    /// first. The reference runs these as separate passes; the values are
-    /// the same.
+    /// `w1Encode(UseHint(h, w))` for one row in one pass. The inverse
+    /// transform's outputs are already standard representatives. The
+    /// reference runs these as separate passes; the values are the same.
     pub const fn finish_row(&self, bits: &[u64; 4], out: &mut [u8; POLYW1_PACKEDBYTES]) {
         let mut i = 0;
         while i < N / 4 {
             let k = 4 * i;
             let word = bits[k / 64] >> (k % 64);
-            let w0 = w1_coefficient(caddq(reduce32(self.c[k])), word & 1 == 1);
-            let w1 = w1_coefficient(caddq(reduce32(self.c[k + 1])), (word >> 1) & 1 == 1);
-            let w2 = w1_coefficient(caddq(reduce32(self.c[k + 2])), (word >> 2) & 1 == 1);
-            let w3 = w1_coefficient(caddq(reduce32(self.c[k + 3])), (word >> 3) & 1 == 1);
+            let w0 = w1_coefficient(self.c[k], word & 1 == 1);
+            let w1 = w1_coefficient(self.c[k + 1], (word >> 1) & 1 == 1);
+            let w2 = w1_coefficient(self.c[k + 2], (word >> 2) & 1 == 1);
+            let w3 = w1_coefficient(self.c[k + 3], (word >> 3) & 1 == 1);
             out[3 * i] = w0 as u8 | (w1 << 6) as u8;
             out[3 * i + 1] = (w1 >> 2) as u8 | (w2 << 4) as u8;
             out[3 * i + 2] = (w2 >> 4) as u8 | (w3 << 2) as u8;

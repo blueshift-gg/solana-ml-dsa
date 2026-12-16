@@ -1,5 +1,5 @@
-//! Reduction modulo Q on 64-bit coefficients. `reduce32` and `caddq` are
-//! PQClean `reduce.c`; products are reduced by Plantard multiplication
+//! Reduction modulo Q on 64-bit coefficients. Products are reduced by
+//! Plantard multiplication
 //! (Huang, Zhang, Zhao, Liu, Cheung, Koç, Chen, *Improved Plantard
 //! Arithmetic for Lattice-based Cryptography*, TCHES 2022, with the 2024 and
 //! 2026 corrections) instead of the reference's Montgomery reduction, which
@@ -8,19 +8,6 @@
 //! multiply.
 
 use crate::params::{Q, QINV};
-
-/// For `a ≤ 2^31 − 2^22 − 1`, `r ≡ a (mod Q)` with `|r| ≤ 6283008`.
-#[inline(always)]
-pub const fn reduce32(a: i64) -> i64 {
-    let t = (a + (1 << 22)) >> 23;
-    a - t * Q
-}
-
-/// Adds Q if `a` is negative.
-#[inline(always)]
-pub const fn caddq(a: i64) -> i64 {
-    a + ((a >> 63) & Q)
-}
 
 /// `Q^-1 mod 2^64`: one Newton step `x ← x·(2 − Q·x)` on `QINV`.
 pub const QINV64: u64 = {
@@ -40,6 +27,9 @@ pub const fn plantard(a: i64, b_qinv: u64) -> i64 {
     let r = a.wrapping_mul(b_qinv as i64) >> 32;
     ((r + ALPHA) * Q) >> 32
 }
+
+/// [`plantard_constant`]`(1)`: [`plantard_canonical`] with it is `a mod Q`.
+pub const PLANTARD_ONE: u64 = plantard_constant(1);
 
 /// The offset `s = ⌊2^31 / Q⌋ = 256` of [`plantard_canonical`].
 const CANONICAL_OFFSET: u64 = (1 << 31) / Q as u64;

@@ -316,15 +316,17 @@ fn unrolled_transforms_are_congruent_to_the_reference_loops() {
 
 /// Interval arithmetic over the reference schedule (the written-out
 /// transforms perform the same butterflies, in an order that changes no
-/// value): every Plantard input must lie within `±Q·2^8`, the inverse
-/// output within `reduce32`'s domain, and the row accumulator within the
+/// value): every Plantard input must lie within `±Q·2^8`, the last inverse
+/// layer's inputs within the canonical variant's `±2^31`, and the row
+/// accumulator within the
 /// Plantard reduction's `Q^2·2^16`, for every signature encoding, valid or
 /// not.
 #[test]
 fn every_bound_the_arithmetic_relies_on_holds() {
     const PLANTARD_IN: i64 = Q << 8;
     const PLANTARD_OUT: (i64, i64) = (-(Q + 1) / 2, (Q - 1) / 2);
-    const REDUCE32_IN: i64 = (1 << 31) - (1 << 22) - 1;
+    const CANONICAL_IN: i64 = 1 << 31;
+    const CANONICAL_OUT: (i64, i64) = (0, Q - 1);
     type Interval = (i64, i64);
 
     fn forward(mut a: [Interval; N]) -> [Interval; N] {
@@ -357,12 +359,22 @@ fn every_bound_the_arithmetic_relies_on_holds() {
                 for j in start..start + len {
                     let (t, u) = (a[j], a[j + len]);
                     let diff = (t.0 - u.1, t.1 - u.0);
+                    let sum = (t.0 + u.0, t.1 + u.1);
+                    // The last layer's sums and products are both canonical.
+                    let last = 2 * len == N;
+                    let bound = if last { CANONICAL_IN } else { PLANTARD_IN };
                     assert!(
-                        -PLANTARD_IN <= diff.0 && diff.1 <= PLANTARD_IN,
+                        -bound <= diff.0 && diff.1 <= bound,
                         "inverse len {len} j {j}: {diff:?}"
                     );
-                    a[j] = (t.0 + u.0, t.1 + u.1);
-                    a[j + len] = PLANTARD_OUT;
+                    if last {
+                        assert!(
+                            -bound <= sum.0 && sum.1 <= bound,
+                            "inverse len {len} j {j}: {sum:?}"
+                        );
+                    }
+                    a[j] = if last { CANONICAL_OUT } else { sum };
+                    a[j + len] = if last { CANONICAL_OUT } else { PLANTARD_OUT };
                 }
                 start += 2 * len;
             }
@@ -395,7 +407,7 @@ fn every_bound_the_arithmetic_relies_on_holds() {
     let w = inverse([PLANTARD_OUT; N]);
     for (k, &(lo, hi)) in w.iter().enumerate() {
         assert!(
-            -REDUCE32_IN <= lo && hi <= REDUCE32_IN,
+            CANONICAL_OUT.0 <= lo && hi <= CANONICAL_OUT.1,
             "inverse output {k}: ({lo}, {hi})"
         );
     }
