@@ -317,18 +317,28 @@ impl Poly {
     /// one then flips its field by the difference the hint makes, from its
     /// standard representative: the common case costs the high bits alone.
     pub const fn finish_row(&self, hints: &[u8], out: &mut [u8; POLYW1_PACKEDBYTES]) {
+        // Eight 6-bit fields are six bytes, written as one 64-bit word whose
+        // top two bytes the next group overwrites; the last group is
+        // written to its length.
+        #[inline(always)]
+        const fn fields(c: &[i64; N], k: usize) -> u64 {
+            (w1_of_phase(c[k])
+                | w1_of_phase(c[k + 1]) << 6
+                | w1_of_phase(c[k + 2]) << 12
+                | w1_of_phase(c[k + 3]) << 18
+                | w1_of_phase(c[k + 4]) << 24
+                | w1_of_phase(c[k + 5]) << 30
+                | w1_of_phase(c[k + 6]) << 36
+                | w1_of_phase(c[k + 7]) << 42) as u64
+        }
         let mut i = 0;
-        while i < N / 4 {
-            let k = 4 * i;
-            let w0 = w1_of_phase(self.c[k]);
-            let w1 = w1_of_phase(self.c[k + 1]);
-            let w2 = w1_of_phase(self.c[k + 2]);
-            let w3 = w1_of_phase(self.c[k + 3]);
-            out[3 * i] = w0 as u8 | (w1 << 6) as u8;
-            out[3 * i + 1] = (w1 >> 2) as u8 | (w2 << 4) as u8;
-            out[3 * i + 2] = (w2 >> 4) as u8 | (w3 << 2) as u8;
+        while i < N / 8 - 1 {
+            let (_, tail) = out.split_at_mut(6 * i);
+            *tail.first_chunk_mut::<8>().unwrap() = fields(&self.c, 8 * i).to_le_bytes();
             i += 1;
         }
+        let [b0, b1, b2, b3, b4, b5, _, _] = fields(&self.c, 8 * i).to_le_bytes();
+        *out.last_chunk_mut::<6>().unwrap() = [b0, b1, b2, b3, b4, b5];
         let mut h = 0;
         while h < hints.len() {
             let k = hints[h] as usize;
