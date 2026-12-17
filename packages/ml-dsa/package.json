@@ -1,7 +1,7 @@
 {
   "name": "@blueshift-gg/solana-ml-dsa",
-  "version": "0.1.0",
-  "description": "TurboSHAKE ML-DSA-44 for solana-ml-dsa, built from Noble.",
+  "version": "0.2.0",
+  "description": "TurboSHAKE ML-DSA-44, -65 and -87 for solana-ml-dsa, built from Noble.",
   "license": "MIT",
   "repository": {
     "type": "git",

@@ -3,14 +3,13 @@
 //! writing in place, so preparation runs at compile time and no polynomial
 //! is returned by value into a frame. A polynomial is 2 KB.
 
-use crate::ml_dsa_44::PreparedPoly;
 use crate::ntt;
-use crate::params::{
-    CTILDEBYTES, D, GAMMA1, N, POLYT1_PACKEDBYTES, POLYW1_PACKEDBYTES, POLYZ_PACKEDBYTES, Q, TAU,
-};
+use crate::params::{D, N, POLYT1_PACKEDBYTES, Q};
 use crate::reduce::{QINV64, caddq, plantard, reduce32};
 use crate::rounding::w1_coefficient;
-use solana_shake::Shake;
+use crate::scheme::{MAX_L, MAX_W1_BYTES, Scheme, w1_bits, z_bits};
+use crate::verify::PreparedPoly;
+use solana_shake::Shake as Keccak;
 
 /// 256 coefficients.
 #[derive(Clone, Copy)]
@@ -55,7 +54,7 @@ impl Poly {
     /// same order as the byte stream.
     pub const fn uniform<const TURBO: bool>(&mut self, seed: &[u8], nonce: u16) {
         const MASK: u64 = 0x7F_FFFF;
-        let mut s = Shake::<128, TURBO>::new();
+        let mut s = Keccak::<128, TURBO>::new();
         s.absorb(seed);
         s.absorb(&nonce.to_le_bytes());
         let mut s = s.finalize_with_domain::<0x1f>();
@@ -63,7 +62,7 @@ impl Poly {
         loop {
             let lanes = s.rate_lanes();
             let mut g = 0;
-            while g < Shake::<128, TURBO>::RATE / 24 {
+            while g < Keccak::<128, TURBO>::RATE / 24 {
                 let l0 = lanes[3 * g];
                 let l1 = lanes[3 * g + 1];
                 let l2 = lanes[3 * g + 2];
@@ -97,18 +96,18 @@ impl Poly {
     }
 
     /// `SampleInBall` (Algorithm 29): τ coefficients in `{−1, 1}`, the
-    /// rest zero, from `SHAKE256(c̃)`.
-    pub const fn challenge<const TURBO: bool>(&mut self, seed: &[u8; CTILDEBYTES]) {
-        let mut s = Shake::<256, TURBO>::new();
+    /// rest zero, from `SHAKE256(c̃)` over all of `c̃`.
+    pub const fn challenge<S: Scheme, const TURBO: bool>(&mut self, seed: &[u8]) {
+        let mut s = Keccak::<256, TURBO>::new();
         s.absorb(seed);
         let mut s = s.finalize_with_domain::<0x1f>();
         let mut signs = s.rate_lanes()[0];
         let mut pos = 8;
         *self = Poly::ZERO;
-        let mut i = N - TAU;
+        let mut i = N - S::TAU;
         while i < N {
             let b = loop {
-                if pos >= Shake::<256, TURBO>::RATE {
+                if pos >= Keccak::<256, TURBO>::RATE {
                     s.permute();
                     pos = 0;
                 }
@@ -142,10 +141,28 @@ impl Poly {
         }
     }
 
-    /// `z` from 18-bit little-endian fields (four per nine bytes, at bit
-    /// offsets 0, 18, 36, 54), mapped to `γ1 − field`; returns true if some
-    /// coefficient has absolute value `≥ bound` (the reference's `chknorm`).
-    pub const fn z_unpack(&mut self, a: &[u8; POLYZ_PACKEDBYTES], bound: i64) -> bool {
+    /// `z` from its `1 + bitlen(γ1 − 1)`-bit little-endian fields, mapped to
+    /// `γ1 − field`; returns true if some coefficient has absolute value
+    /// `≥ γ1 − β` (the reference's `chknorm`). `a` is the polynomial's
+    /// `32 · bits` bytes. The bound is a compile-time constant, so the check
+    /// folds into one compare against an immediate per coefficient.
+    #[inline(always)]
+    pub const fn z_unpack<S: Scheme>(&mut self, a: &[u8]) -> bool {
+        // Fixed-length arrays from here on: the loops then carry no bounds
+        // checks, which on SBPF cost a compare and branch per access.
+        const { assert!(matches!(z_bits::<S>(), 18 | 20)) };
+        if const { z_bits::<S>() == 18 } {
+            let Some(a) = a.first_chunk() else { panic!() };
+            self.z_unpack_18::<S>(a)
+        } else {
+            let Some(a) = a.first_chunk() else { panic!() };
+            self.z_unpack_20::<S>(a)
+        }
+    }
+
+    /// `γ1 = 2^17`: four fields per nine bytes, at bit offsets 0, 18, 36, 54.
+    const fn z_unpack_18<S: Scheme>(&mut self, a: &[u8; 576]) -> bool {
+        let (gamma1, bound) = const { (S::GAMMA1, S::GAMMA1 - S::BETA) };
         let (fields, _) = a.as_chunks::<9>();
         let mut bad = false;
         let mut i = 0;
@@ -153,21 +170,47 @@ impl Poly {
             let [lo @ .., hi] = &fields[i];
             let lo = u64::from_le_bytes(*lo);
             let hi = *hi as u64;
-            let c0 = GAMMA1 - (lo & 0x3FFFF) as i64;
-            let c1 = GAMMA1 - ((lo >> 18) & 0x3FFFF) as i64;
-            let c2 = GAMMA1 - ((lo >> 36) & 0x3FFFF) as i64;
-            let c3 = GAMMA1 - (((lo >> 54) | (hi << 10)) & 0x3FFFF) as i64;
-            self.c[4 * i] = c0;
-            self.c[4 * i + 1] = c1;
-            self.c[4 * i + 2] = c2;
-            self.c[4 * i + 3] = c3;
-            bad |= norm_at_least(c0, bound)
-                || norm_at_least(c1, bound)
-                || norm_at_least(c2, bound)
-                || norm_at_least(c3, bound);
+            let c0 = gamma1 - (lo & 0x3FFFF) as i64;
+            let c1 = gamma1 - ((lo >> 18) & 0x3FFFF) as i64;
+            let c2 = gamma1 - ((lo >> 36) & 0x3FFFF) as i64;
+            let c3 = gamma1 - (((lo >> 54) | (hi << 10)) & 0x3FFFF) as i64;
+            bad |= self.set4(i, [c0, c1, c2, c3], bound);
             i += 1;
         }
         bad
+    }
+
+    /// `γ1 = 2^19`: four fields per ten bytes, at bit offsets 0, 20, 40, 60.
+    const fn z_unpack_20<S: Scheme>(&mut self, a: &[u8; 640]) -> bool {
+        let (gamma1, bound) = const { (S::GAMMA1, S::GAMMA1 - S::BETA) };
+        let (fields, _) = a.as_chunks::<10>();
+        let mut bad = false;
+        let mut i = 0;
+        while i < N / 4 {
+            let [b0, b1, b2, b3, b4, b5, b6, b7, b8, b9] = fields[i];
+            let lo = u64::from_le_bytes([b0, b1, b2, b3, b4, b5, b6, b7]);
+            let hi = u16::from_le_bytes([b8, b9]) as u64;
+            let c0 = gamma1 - (lo & 0xFFFFF) as i64;
+            let c1 = gamma1 - ((lo >> 20) & 0xFFFFF) as i64;
+            let c2 = gamma1 - ((lo >> 40) & 0xFFFFF) as i64;
+            let c3 = gamma1 - (((lo >> 60) | (hi << 4)) & 0xFFFFF) as i64;
+            bad |= self.set4(i, [c0, c1, c2, c3], bound);
+            i += 1;
+        }
+        bad
+    }
+
+    /// Stores coefficients `4i..4i + 4`; true if one is out of norm.
+    #[inline(always)]
+    const fn set4(&mut self, i: usize, c: [i64; 4], bound: i64) -> bool {
+        self.c[4 * i] = c[0];
+        self.c[4 * i + 1] = c[1];
+        self.c[4 * i + 2] = c[2];
+        self.c[4 * i + 3] = c[3];
+        norm_at_least(c[0], bound)
+            || norm_at_least(c[1], bound)
+            || norm_at_least(c[2], bound)
+            || norm_at_least(c[3], bound)
     }
 
     /// Standard representatives of `c[k] · m`, written into a prepared
@@ -185,31 +228,44 @@ impl Poly {
         }
     }
 
-    /// One row of `Â∘ẑ − ĉ∘t̂1` from its prepared row, reduced once:
-    /// `self[k] ≡ (Σ_j row[j][k]·z[j][k] − c[k]·row[4][k]) · (−2^-64)`, in
-    /// `[−(Q+1)/2, Q/2)`.
+    /// One row of `Â∘ẑ − ĉ∘t̂1` from its prepared row of `ℓ + 1`
+    /// polynomials, reduced once: `self[k] ≡ (Σ_j row[j][k]·z[j][k] −
+    /// c[k]·row[ℓ][k]) · (−2^-64)`, in `[−(Q+1)/2, Q/2)`.
     ///
     /// The reference reduces each product; reduction is linear modulo Q, so
     /// reducing the sum is congruent up to a constant factor the prepared
-    /// tables absorb. `a` and `t` are standard representatives, `z` and `c`
-    /// transform outputs below 2^27, so the sum is below 2^53, within the
-    /// reduction's `Q^2 · 2^16`.
-    pub const fn row_lazy(&mut self, row: &[PreparedPoly; 5], z: [&Poly; 4], c: &Poly) {
+    /// tables absorb. The bound `tests.rs` proves for every set: words of
+    /// any 32-bit value times `ℓ ≤ 7` transform outputs of any encodable
+    /// `z`, and the `c` term, stay within the reduction's `Q^2 · 2^16`.
+    ///
+    /// Out of line, with the sum as one expression: inlined into the frame
+    /// that owns `self`, or summed in a loop, it leaves SBPF's ten registers
+    /// one base pointer short, measured at +390 to +770 CU per row.
+    #[inline(never)]
+    pub const fn row_lazy<S: Scheme>(&mut self, row: &[PreparedPoly], z: [&Poly; MAX_L], c: &Poly) {
         #[inline(always)]
-        const fn at(row: &[PreparedPoly; 5], z: [&Poly; 4], c: &Poly, k: usize) -> i64 {
-            let acc = row[0].0[k] as i64 * z[0].c[k]
-                + row[1].0[k] as i64 * z[1].c[k]
-                + row[2].0[k] as i64 * z[2].c[k]
-                + row[3].0[k] as i64 * z[3].c[k]
-                - c.c[k] * row[4].0[k] as i64;
+        const fn at<S: Scheme>(row: &[PreparedPoly], z: [&Poly; MAX_L], c: &Poly, k: usize) -> i64 {
+            #[inline(always)]
+            const fn term(row: &[PreparedPoly], z: [&Poly; MAX_L], j: usize, k: usize) -> i64 {
+                row[j].0[k] as i64 * z[j].c[k]
+            }
+            let acc = term(row, z, 0, k)
+                + term(row, z, 1, k)
+                + term(row, z, 2, k)
+                + term(row, z, 3, k)
+                + if S::L > 4 { term(row, z, 4, k) } else { 0 }
+                + if S::L > 5 { term(row, z, 5, k) } else { 0 }
+                + if S::L > 6 { term(row, z, 6, k) } else { 0 }
+                - c.c[k] * row[S::L].0[k] as i64;
             plantard(acc, QINV64)
         }
+        let (row, _) = row.split_at(S::L + 1);
         let mut k = 0;
         while k < N {
-            self.c[k] = at(row, z, c, k);
-            self.c[k + 1] = at(row, z, c, k + 1);
-            self.c[k + 2] = at(row, z, c, k + 2);
-            self.c[k + 3] = at(row, z, c, k + 3);
+            self.c[k] = at::<S>(row, z, c, k);
+            self.c[k + 1] = at::<S>(row, z, c, k + 1);
+            self.c[k + 2] = at::<S>(row, z, c, k + 2);
+            self.c[k + 3] = at::<S>(row, z, c, k + 3);
             k += 4;
         }
     }
@@ -217,8 +273,8 @@ impl Poly {
     /// `self[k] += a[k] · z[k]` in 64 bits, no reduction: one matrix
     /// polynomial's contribution to a row, for the raw-key path that expands
     /// `Â` one polynomial at a time. `a` is a sampled polynomial in `[0, Q)`,
-    /// `z` a transform output below 2^26 in absolute value; four such terms
-    /// and the `t1` term stay below 2^52.
+    /// `z` a transform output below 2^26 in absolute value; seven such terms
+    /// and the `t1` term stay below 2^53.
     pub const fn add_products(&mut self, a: &Poly, z: &Poly) {
         let mut k = 0;
         while k < N {
@@ -249,22 +305,31 @@ impl Poly {
         }
     }
 
-    /// `w1Encode(UseHint(h, w))` for one row in one pass; `reduce32` then
+    /// `w1Encode(UseHint(h, w))` for one row in one pass, into the first
+    /// `32 · bitlen((q − 1)/(2γ2) − 1)` bytes of `out`; `reduce32` then
     /// `caddq` make each inverse-transform output a standard representative
     /// first. The reference runs these as separate passes; the values are
-    /// the same.
-    pub const fn finish_row(&self, bits: &[u64; 4], out: &mut [u8; POLYW1_PACKEDBYTES]) {
+    /// the same. Out of line so `out` is a pointer argument rather than an
+    /// address rebuilt from the caller's frame on every store.
+    #[inline(never)]
+    pub const fn finish_row<S: Scheme>(&self, bits: &[u64; 4], out: &mut [u8; MAX_W1_BYTES]) {
+        const { assert!(matches!(w1_bits::<S>(), 6 | 4)) };
         let mut i = 0;
         while i < N / 4 {
             let k = 4 * i;
             let word = bits[k / 64] >> (k % 64);
-            let w0 = w1_coefficient(caddq(reduce32(self.c[k])), word & 1 == 1);
-            let w1 = w1_coefficient(caddq(reduce32(self.c[k + 1])), (word >> 1) & 1 == 1);
-            let w2 = w1_coefficient(caddq(reduce32(self.c[k + 2])), (word >> 2) & 1 == 1);
-            let w3 = w1_coefficient(caddq(reduce32(self.c[k + 3])), (word >> 3) & 1 == 1);
-            out[3 * i] = w0 as u8 | (w1 << 6) as u8;
-            out[3 * i + 1] = (w1 >> 2) as u8 | (w2 << 4) as u8;
-            out[3 * i + 2] = (w2 >> 4) as u8 | (w3 << 2) as u8;
+            let w0 = w1_coefficient::<S>(caddq(reduce32(self.c[k])), word & 1 == 1);
+            let w1 = w1_coefficient::<S>(caddq(reduce32(self.c[k + 1])), (word >> 1) & 1 == 1);
+            let w2 = w1_coefficient::<S>(caddq(reduce32(self.c[k + 2])), (word >> 2) & 1 == 1);
+            let w3 = w1_coefficient::<S>(caddq(reduce32(self.c[k + 3])), (word >> 3) & 1 == 1);
+            if const { w1_bits::<S>() == 6 } {
+                out[3 * i] = w0 as u8 | (w1 << 6) as u8;
+                out[3 * i + 1] = (w1 >> 2) as u8 | (w2 << 4) as u8;
+                out[3 * i + 2] = (w2 >> 4) as u8 | (w3 << 2) as u8;
+            } else {
+                out[2 * i] = w0 as u8 | (w1 << 4) as u8;
+                out[2 * i + 1] = w2 as u8 | (w3 << 4) as u8;
+            }
             i += 1;
         }
     }

@@ -3,37 +3,44 @@
 [![CI](https://github.com/blueshift-gg/solana-ml-dsa/actions/workflows/ci.yml/badge.svg)](https://github.com/blueshift-gg/solana-ml-dsa/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/blueshift-gg/solana-ml-dsa/blob/main/LICENSE)
 
-ML-DSA-44 signature verification for Solana programs ([FIPS 204](https://doi.org/10.6028/NIST.FIPS.204)).
+ML-DSA signature verification for Solana programs ([FIPS 204](https://doi.org/10.6028/NIST.FIPS.204)):
+ML-DSA-44, ML-DSA-65 and ML-DSA-87, each with SHAKE or TurboSHAKE.
 `no_std`, with no allocation during verification.
 
-| Public key | Prepared key | Signature |
-|---:|---:|---:|
-| 1,312 bytes | 20,544 bytes | 2,420 bytes |
+| Scheme | Public key | Prepared key | Signature |
+|---|---:|---:|---:|
+| `MlDsa44` | 1,312 bytes | 20,544 bytes | 2,420 bytes |
+| `MlDsa65` | 1,952 bytes | 36,928 bytes | 3,309 bytes |
+| `MlDsa87` | 2,592 bytes | 65,600 bytes | 4,627 bytes |
 
 ## Usage
 
 ```toml
 [dependencies]
-solana-ml-dsa = "0.2.0"
+solana-ml-dsa = "0.3.0"
 ```
 
 ```rust
-use solana_ml_dsa::ml_dsa_44::{Error, Signature, VerifyingKey};
+use solana_ml_dsa::{Error, MlDsa65, Signature, VerifyingKey};
 
 fn verify(key: &[u8], signature: &[u8], message: &[u8]) -> Result<(), Error> {
-    let key = VerifyingKey::<false>::ref_from_bytes(key)?;
+    let key = VerifyingKey::<MlDsa65>::ref_from_bytes(key)?;
     key.verify(message, Signature::ref_from_bytes(signature)?)
 }
 ```
 
-Use `verify_with_context` when signing with a nonempty FIPS 204 context.
-For JavaScript signing, use Noble's [`ml_dsa44`](https://github.com/paulmillr/noble-post-quantum).
+The scheme is a type: `MlDsa44`, `MlDsa65` or `MlDsa87`, and the key,
+prepared key and signature carry it, so a key of one set cannot check a
+signature of another. Use `verify_with_context` when signing with a nonempty
+FIPS 204 context. For JavaScript signing, use Noble's
+[`ml_dsa44`, `ml_dsa65` or `ml_dsa87`](https://github.com/paulmillr/noble-post-quantum).
 
-`VerifyingKey::<false>` uses SHAKE128/256. Select `VerifyingKey::<true>` for
-TurboSHAKE128/256 with domain `0x1f`; preparation carries that choice into
-`PreparedVerifyingKey<true>`. This variant requires matching key generation and
-signing and is not FIPS 204 or compatible with Noble's unmodified `ml_dsa44`.
-The [TypeScript package](https://github.com/blueshift-gg/solana-ml-dsa/tree/main/packages/ml-dsa) provides matching key generation and signing
+Each scheme hashes with SHAKE128/256 by default. `TurboMlDsa44`,
+`TurboMlDsa65` and `TurboMlDsa87` (`MlDsa44<TurboShake>` and so on) use
+TurboSHAKE128/256 with domain `0x1f` instead, and preparation carries that
+choice into `PreparedVerifyingKey<TurboMlDsa44>`. This variant requires
+matching key generation and signing and is not FIPS 204 or compatible with
+Noble's unmodified signers. The [TypeScript package](https://github.com/blueshift-gg/solana-ml-dsa/tree/main/packages/ml-dsa) provides matching key generation and signing
 through `@blueshift-gg/solana-ml-dsa/turboshake`, using Noble's API.
 
 ### Prepared keys
@@ -41,36 +48,35 @@ through `@blueshift-gg/solana-ml-dsa/turboshake`, using Noble's API.
 Prepare a key once and store it in an account to make repeated verification cheaper:
 
 ```rust
-use solana_ml_dsa::ml_dsa_44::{Error, PreparedVerifyingKey, VerifyingKey};
+use solana_ml_dsa::{Error, MlDsa44, PreparedVerifyingKey, VerifyingKey};
 
 fn prepare(key: &[u8], storage: &mut [u8]) -> Result<(), Error> {
-    let prepared = PreparedVerifyingKey::<false>::mut_from_bytes(storage)?;
-    VerifyingKey::<false>::ref_from_bytes(key)?.prepare_into(prepared);
+    let prepared = PreparedVerifyingKey::<MlDsa44>::mut_from_bytes(storage)?;
+    VerifyingKey::<MlDsa44>::ref_from_bytes(key)?.prepare_into(prepared);
     Ok(())
 }
 ```
 
-Storage must be `PreparedVerifyingKey::<false>::BYTE_LEN` bytes and four-byte aligned.
+Storage must be `PreparedVerifyingKey::<S>::BYTE_LEN` bytes and four-byte aligned.
 Any bytes of that length are a key: a word at or above `Q` acts as its residue,
 and no value leaves the arithmetic's range (machine-checked in `src/tests.rs`).
 Which key they are is the caller's to bind, as with a public key: store what
-`prepare_into` wrote.
+`prepare_into` wrote, for the same scheme.
 
-The prepared key is 20 polynomials of 1,024 bytes, one after another, then the
-64-byte public-key hash at `PUBLIC_KEY_HASH_OFFSET`. Row `i` of the matrix is
-polynomials `5i..5i + 4`, and `5i + 4` is its `t1` polynomial. When one
-instruction cannot prepare or carry the whole key, build it a polynomial at a
-time:
+For incremental preparation, pass the number of prepared bytes already stored.
+Each call emits one chunk, either a 1,024-byte polynomial or the final 64-byte hash.
+Once complete, the callback is skipped.
 
 ```rust
-use solana_ml_dsa::ml_dsa_44::{Error, PreparedPoly, VerifyingKey};
+use solana_ml_dsa::{Error, MlDsa87, VerifyingKey};
 
-fn prepare_one(key: &[u8], index: usize, out: &mut PreparedPoly) -> Result<(), Error> {
-    VerifyingKey::<false>::ref_from_bytes(key)?.prepare_poly_into(index, out)
+fn expand(key: &[u8], stored: usize, append: impl FnOnce(&[u8])) -> Result<(), Error> {
+    VerifyingKey::<MlDsa87>::ref_from_bytes(key)?.prepare_next(stored, append)
 }
 ```
 
-`PreparedPoly::as_bytes` is the polynomial as the prepared key stores it.
+Keep the key and scheme fixed throughout preparation. Verify only after all
+`PreparedVerifyingKey::<MlDsa87>::BYTE_LEN` bytes have been written.
 
 The [on-chain tests](https://github.com/blueshift-gg/solana-ml-dsa/blob/main/tests/sbpf.rs) prepare a key into a program's storage and verify
 from those bytes.
@@ -81,21 +87,51 @@ Measured on SBPF v3; [benchmarks](https://github.com/blueshift-gg/solana-ml-dsa/
 
 | Operation | SHAKE CU | TurboSHAKE CU |
 |---|---:|---:|
-| Prepare a key | 1,086,923 | 664,553 |
-| Prepare one matrix polynomial | 57,405 | 33,991 |
-| Prepare one `t1` polynomial | 16,972 | 16,970 |
-| Verify with a prepared key | 261,320 | 219,177 |
-| Verify with a compact key | 1,328,354 | 863,909 |
+| ML-DSA-44: verify with a prepared key | 261,349 | 219,182 |
+| ML-DSA-65: verify with a prepared key | 339,432 | 296,607 |
+| ML-DSA-87: verify with a prepared key | 469,294 | 417,433 |
+| ML-DSA-44: verify with a compact key | 1,328,381 | 863,912 |
+| ML-DSA-44: prepare a key | 1,086,923 | 664,553 |
+| Prepare one matrix polynomial, any set | 57,405 | 33,991 |
+| Prepare one `t1` polynomial, any set | 16,972 | 16,970 |
+
+ML-DSA-65 and ML-DSA-87 verify from a prepared key only: with the compact
+key, `ExpandA` alone runs past a transaction's 1.4M CU. Their prepared keys
+are 36 and 64 polynomials, built a polynomial at a time across transactions.
 
 ## Tests
 
 ```sh
-cargo test --release --lib --test acvp --test oracle --test campaign --test sdk --test turbo
+cargo test --release --lib --test acvp --test oracle --test campaign --test sdk --test turbo --test wycheproof
 cargo test --doc
 cargo test --test sbpf -- --nocapture --test-threads=1
 ```
 
 SBPF tests use `cargo-build-sbf 4.2.0`. Not independently audited.
+
+## Changes in 0.3.0
+
+Breaking:
+
+- ML-DSA-65 and ML-DSA-87 join ML-DSA-44. The scheme is a type parameter:
+  `VerifyingKey<MlDsa44>`, `PreparedVerifyingKey<MlDsa65>`,
+  `Signature<MlDsa87>`. The `ml_dsa_44` module is removed; the types are at
+  the crate root.
+- The hash is part of the scheme: `VerifyingKey::<true>` is
+  `VerifyingKey<TurboMlDsa44>` (`MlDsa44<TurboShake>`), and
+  `VerifyingKey::<false>` is `VerifyingKey<MlDsa44>`.
+- `PUBLIC_KEY_LEN` and `SIGNATURE_LEN` are `VerifyingKey::<S>::BYTE_LEN` and
+  `Signature::<S>::BYTE_LEN`; `CONTEXT_MAX_LEN` is at the crate root.
+  `PreparedVerifyingKey::as_bytes` returns a slice.
+- `VerifyingKey::public_key_hash` is `compute_public_key_hash`: it hashes
+  the key, where the prepared key's `public_key_hash` borrows its cache.
+- `PreparedVerifyingKey::from_bytes` is removed: decode an owned copy with
+  `TryFrom<&[u8]>`, borrow one with `ref_from_bytes`.
+- `Error::InvalidEncoding` is removed: `TryFrom<&[u8]>` accepts any bytes of
+  the length, as `ref_from_bytes` always has.
+
+Unchanged: ML-DSA-44 encodings, prepared keys included (bytes prepared by
+0.2.0 verify under 0.3.0), and its compute units, within 50 CU.
 
 ## Changes in 0.2.0
 

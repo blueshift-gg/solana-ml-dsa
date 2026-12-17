@@ -2392,7 +2392,7 @@ dependencies = [
 
 [[package]]
 name = "solana-ml-dsa"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "fips204",
  "pqcrypto-mldsa",
@@ -3009,9 +3009,9 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "svm-unit-test"
-version = "0.1.10"
+version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "71bb94bc47592e1cf9554de8c8b2d9897a38ae006bc2b6240ece44190e0656e9"
+checksum = "7da26eb4bea727206fe0ec6798da1a5781e193541d827cbe96a94ee9e4fbede3"
 dependencies = [
  "mollusk-svm",
  "pathdiff",
@@ -3025,9 +3025,9 @@ dependencies = [
 
 [[package]]
 name = "svm-unit-test-macros"
-version = "0.1.10"
+version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ca5bcad00459d09e7ccc12341ba8549f292cad4b9f4db1f6a95e99de0ffaca63"
+checksum = "813c0137261c7442e58f0d90282fee293adf7d42270bd972eca24754cd5b87a3"
 dependencies = [
  "proc-macro2",
  "quote",

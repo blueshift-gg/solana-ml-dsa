@@ -1,27 +1,36 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { ml_dsa44 } from '@blueshift-gg/solana-ml-dsa/turboshake';
-import { ml_dsa44 as standard } from '@noble/post-quantum/ml-dsa.js';
+import * as turbo from '@blueshift-gg/solana-ml-dsa/turboshake';
+import * as noble from '@noble/post-quantum/ml-dsa.js';
+
+const { ml_dsa44 } = turbo;
 
 const seed = new Uint8Array(32).fill(42);
 const message = new Uint8Array(32).fill(7);
 const context = new TextEncoder().encode('solana-ml-dsa');
 
-test('matches the TurboSHAKE fixtures verified by Rust and SBPF', () => {
-  const { publicKey, secretKey } = ml_dsa44.keygen(seed);
-  const signature = ml_dsa44.sign(message, secretKey, { context, extraEntropy: false });
-  expect(publicKey).toEqual(new Uint8Array(readFileSync(new URL('../../../tests/fixtures/turbo.pk', import.meta.url))));
-  expect(signature).toEqual(new Uint8Array(readFileSync(new URL('../../../tests/fixtures/turbo.sig', import.meta.url))));
-  expect(ml_dsa44.getPublicKey(secretKey)).toEqual(publicKey);
-  expect(ml_dsa44.verify(signature, message, publicKey, { context })).toBe(true);
-  expect(standard.verify(signature, message, publicKey, { context })).toBe(false);
-  expect(ml_dsa44.verify(signature, message, publicKey)).toBe(false);
+const fixture = (name: string) =>
+  new Uint8Array(readFileSync(new URL(`../../../tests/fixtures/${name}`, import.meta.url)));
 
-  const original = standard.keygen(seed);
-  const originalSignature = standard.sign(message, original.secretKey, { context, extraEntropy: false });
-  expect(standard.verify(originalSignature, message, original.publicKey, { context })).toBe(true);
-  expect(ml_dsa44.verify(originalSignature, message, original.publicKey, { context })).toBe(false);
-});
+for (const set of ['44', '65', '87'] as const) {
+  test(`ML-DSA-${set} matches the TurboSHAKE fixtures verified by Rust and SBPF`, () => {
+    const signer = turbo[`ml_dsa${set}`];
+    const standard = noble[`ml_dsa${set}`];
+    const { publicKey, secretKey } = signer.keygen(seed);
+    const signature = signer.sign(message, secretKey, { context, extraEntropy: false });
+    expect(publicKey).toEqual(fixture(`turbo${set}.pk`));
+    expect(signature).toEqual(fixture(`turbo${set}.sig`));
+    expect(signer.getPublicKey(secretKey)).toEqual(publicKey);
+    expect(signer.verify(signature, message, publicKey, { context })).toBe(true);
+    expect(standard.verify(signature, message, publicKey, { context })).toBe(false);
+    expect(signer.verify(signature, message, publicKey)).toBe(false);
+
+    const original = standard.keygen(seed);
+    const originalSignature = standard.sign(message, original.secretKey, { context, extraEntropy: false });
+    expect(standard.verify(originalSignature, message, original.publicKey, { context })).toBe(true);
+    expect(signer.verify(originalSignature, message, original.publicKey, { context })).toBe(false);
+  });
+}
 
 test('Noble signing options and rejection behavior', () => {
   const { secretKey, publicKey } = ml_dsa44.keygen();
