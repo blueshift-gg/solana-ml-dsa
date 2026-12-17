@@ -30,10 +30,7 @@ try {
   const standard = await import(pathToFileURL(join(source, 'ml-dsa.js')));
   const message = new Uint8Array(32).fill(7);
   const context = new TextEncoder().encode('solana-ml-dsa');
-  // svm-unit-test copies the source into a generated crate, so its constants
-  // are embedded rather than loaded through relative include_bytes! paths.
-  let block = '// turbo-fixture-begin\n';
-  for (const [set, suffix] of [['44', ''], ['65', '_65'], ['87', '_87']]) {
+  for (const set of ['44', '65', '87']) {
     const sign = turbo[`ml_dsa${set}`];
     const { publicKey, secretKey } = sign.keygen(new Uint8Array(32).fill(42));
     const signature = sign.sign(message, secretKey, { context, extraEntropy: false });
@@ -41,18 +38,7 @@ try {
     assert(!standard[`ml_dsa${set}`].verify(signature, message, publicKey, { context }));
     writeFileSync(new URL(`turbo${set}.pk`, import.meta.url), publicKey);
     writeFileSync(new URL(`turbo${set}.sig`, import.meta.url), signature);
-    for (const [name, bytes] of [[`TURBO_PUBLIC_KEY${suffix}`, publicKey], [`TURBO_SIGNATURE${suffix}`, signature]]) {
-      block += `const ${name}: [u8; ${bytes.length}] = [\n`;
-      for (let i = 0; i < bytes.length; i += 16)
-        block += '    ' + Array.from(bytes.subarray(i, i + 16), b => `0x${b.toString(16).padStart(2, '0')},`).join(' ') + '\n';
-      block += '];\n';
-    }
   }
-  const sbpf = new URL('../sbpf.rs', import.meta.url);
-  writeFileSync(sbpf, readFileSync(sbpf, 'utf8').replace(
-    /\/\/ turbo-fixture-begin[\s\S]*?\/\/ turbo-fixture-end/,
-    block + '// turbo-fixture-end',
-  ));
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

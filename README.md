@@ -63,21 +63,20 @@ and no value leaves the arithmetic's range (machine-checked in `src/tests.rs`).
 Which key they are is the caller's to bind, as with a public key: store what
 `prepare_into` wrote, for the same scheme.
 
-The prepared key is `k(ℓ + 1)` polynomials of 1,024 bytes, one after another
-(20, 36 or 64), then the 64-byte public-key hash at `PUBLIC_KEY_HASH_OFFSET`.
-Row `i` of the matrix is polynomials `(ℓ + 1)i..=(ℓ + 1)i + ℓ`, and the last of
-them is its `t1` polynomial; `ℓ` is 4, 5 or 7. When one instruction cannot
-prepare or carry the whole key, build it a polynomial at a time:
+For incremental preparation, pass the number of prepared bytes already stored.
+Each call emits one chunk, either a 1,024-byte polynomial or the final 64-byte hash.
+Once complete, the callback is skipped.
 
 ```rust
-use solana_ml_dsa::{Error, MlDsa87, PreparedPoly, VerifyingKey};
+use solana_ml_dsa::{Error, MlDsa87, VerifyingKey};
 
-fn prepare_one(key: &[u8], index: usize, out: &mut PreparedPoly) -> Result<(), Error> {
-    VerifyingKey::<MlDsa87>::ref_from_bytes(key)?.prepare_poly_into(index, out)
+fn expand(key: &[u8], stored: usize, append: impl FnOnce(&[u8])) -> Result<(), Error> {
+    VerifyingKey::<MlDsa87>::ref_from_bytes(key)?.prepare_next(stored, append)
 }
 ```
 
-`PreparedPoly::as_bytes` is the polynomial as the prepared key stores it.
+Keep the key and scheme fixed throughout preparation. Verify only after all
+`PreparedVerifyingKey::<MlDsa87>::BYTE_LEN` bytes have been written.
 
 The [on-chain tests](https://github.com/blueshift-gg/solana-ml-dsa/blob/main/tests/sbpf.rs) prepare a key into a program's storage and verify
 from those bytes.

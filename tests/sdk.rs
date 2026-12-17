@@ -41,6 +41,28 @@ fn prepared_encoding_matches_shared_fixture() {
     assert_eq!(poly.as_bytes().as_slice(), &expected[19 * 1024..20 * 1024]);
 }
 
+#[test]
+fn resume_preparation_matches_shared_fixture() {
+    let key = key();
+    let mut bytes = Vec::new();
+    for _ in 0..21 {
+        key.prepare_next(bytes.len(), |chunk| bytes.extend_from_slice(chunk))
+            .unwrap();
+    }
+    assert_eq!(
+        bytes,
+        include_bytes!("fixtures/sdk-prepared.bin").as_slice()
+    );
+    key.prepare_next(bytes.len(), |_| panic!("already complete"))
+        .unwrap();
+    for offset in [1, bytes.len() + 1] {
+        assert_eq!(
+            key.prepare_next(offset, |_| panic!("invalid offset")),
+            Err(Error::InvalidLength)
+        );
+    }
+}
+
 fn encoded_values<S: Reference>() {
     let (pk, sk) = S::keygen([42; 32]);
     let key = VerifyingKey::<S>::try_from(&pk[..]).unwrap();

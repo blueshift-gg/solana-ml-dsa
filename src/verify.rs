@@ -355,6 +355,24 @@ impl<S: Scheme> VerifyingKey<S> {
         out.tr = self.compute_public_key_hash();
     }
 
+    /// Emit one chunk after `offset` prepared bytes. At completion the callback
+    /// is skipped. Append only at chunk boundaries, always for the same key
+    /// and scheme. See [`PreparedVerifyingKey`] for storage requirements.
+    pub fn prepare_next(&self, offset: usize, emit: impl FnOnce(&[u8])) -> Result<(), Error> {
+        let hash = PreparedVerifyingKey::<S>::PUBLIC_KEY_HASH_OFFSET;
+        let size = size_of::<PreparedPoly>();
+        if offset < hash && offset.is_multiple_of(size) {
+            let mut poly = PreparedPoly::ZERO;
+            self.prepare_poly_into(offset / size, &mut poly)?;
+            emit(poly.as_bytes());
+        } else if offset == hash {
+            emit(&self.compute_public_key_hash());
+        } else if offset != PreparedVerifyingKey::<S>::BYTE_LEN {
+            return Err(Error::InvalidLength);
+        }
+        Ok(())
+    }
+
     /// Prepares polynomial `index` of the `k(ℓ + 1)`, in the order they are
     /// stored: `(ℓ + 1)i + j` is `Â_ij` from `ExpandA(ρ)` for `j < ℓ` and
     /// `NTT(t1_i · 2^d)` for `j = ℓ`, scaled by `−f`. One polynomial lives in
