@@ -18,6 +18,8 @@ use solana_shake::Shake;
 pub(crate) const INVNTT_SCALE: i64 = 41978;
 /// Plantard constant for scaling a table entry by `−f`.
 const NEG_F_PLANTARD: u64 = reduce::plantard_constant(-INVNTT_SCALE);
+/// Plantard constant for scaling a negated row by `f`.
+const F_PLANTARD: u64 = reduce::plantard_constant(INVNTT_SCALE);
 
 /// `ρ ‖ t1`, 1312 bytes.
 /// `TURBO` selects SHAKE (`false`, the default) or TurboSHAKE (`true`).
@@ -223,7 +225,7 @@ fn mu<const TURBO: bool>(tr: &[u8; TRBYTES], m_prime: &[&[u8]]) -> [u8; CRHBYTES
 }
 
 /// A key in either form: how it yields row `i` of `Â∘ẑ − ĉ∘t̂1`, scaled by
-/// `−f` and reduced once, the inverse transform's input.
+/// `−f` and as phases, the inverse transform's input, from `z[j] = NTT(−z_j)`.
 trait Key<const TURBO: bool> {
     fn row(&self, w: &mut Poly, i: usize, z: [&Poly; L], c_hat: &Poly);
 }
@@ -246,12 +248,12 @@ impl<const TURBO: bool> Key<TURBO> for VerifyingKey<TURBO> {
             matrix_term::<TURBO>(w, &self.rho, ((i << 8) + j) as u16, zj);
         }
         t1_term(w, &self.t1[i], c_hat);
-        w.reduce_row(NEG_F_PLANTARD);
+        w.reduce_row(F_PLANTARD);
     }
 }
 
-/// `w += ExpandA(ρ)_{nonce} ∘ z`, the matrix polynomial living only in this
-/// frame.
+/// `w += ExpandA(ρ)_{nonce} ∘ z` for `z = NTT(−z_j)`, the matrix polynomial
+/// living only in this frame.
 #[inline(never)]
 fn matrix_term<const TURBO: bool>(w: &mut Poly, rho: &[u8], nonce: u16, z: &Poly) {
     let mut a = Poly::ZERO;
@@ -259,13 +261,14 @@ fn matrix_term<const TURBO: bool>(w: &mut Poly, rho: &[u8], nonce: u16, z: &Poly
     w.add_products(&a, z);
 }
 
-/// `w −= ĉ ∘ NTT(t1_i · 2^d)`, the `t1` polynomial living only in this frame.
+/// `w += ĉ ∘ NTT(t1_i · 2^d)`, the `t1` polynomial living only in this frame:
+/// with the matrix terms in `NTT(−z_j)`, the row negated.
 #[inline(never)]
 fn t1_term(w: &mut Poly, t1: &[u8; POLYT1_PACKEDBYTES], c_hat: &Poly) {
     let mut t = Poly::ZERO;
     t.t1_unpack_shifted(t1);
     t.ntt();
-    w.sub_products(c_hat, &t);
+    w.add_products(&t, c_hat);
 }
 
 impl<const TURBO: bool> VerifyingKey<TURBO> {
@@ -432,17 +435,16 @@ impl Signature {
         unsafe { &*(self as *const Self as *const [u8; SIGNATURE_LEN]) }
     }
 
-    /// `NTT(z_j)` into `out`, after the norm check `‖z_j‖∞ < γ1 − β`.
+    /// `NTT(−z_j)` into `out`, after the norm check `‖z_j‖∞ < γ1 − β`.
     fn z_hat(&self, j: usize, out: &mut Poly) -> Result<(), Error> {
-        if out.z_unpack(&self.z[j], GAMMA1 - BETA) {
+        if out.z_ntt(&self.z[j], GAMMA1 - BETA) {
             return Err(Error::InvalidSignature);
         }
-        out.ntt();
         Ok(())
     }
 
-    // One polynomial per SBPF frame: `verify_mu` owns `NTT(z_0)`,
-    // each `with_z*` level owns `NTT(z_j)`,
+    // One polynomial per SBPF frame: `verify_mu` owns `NTT(−z_0)`,
+    // each `with_z*` level owns `NTT(−z_j)`,
     // `rows` owns `NTT(c)`, each `row` owns its `w`. `#[inline(never)]`
     // keeps the frames apart under LTO.
 
@@ -518,7 +520,7 @@ impl Signature {
         key.row(&mut w, i, z, c_hat);
         w.invntt();
         let mut packed = [0u8; POLYW1_PACKEDBYTES];
-        w.finish_row(&codec::hint_bitmap(&self.hints, counts, i), &mut packed);
+        w.finish_row(codec::row_hints(&self.hints, counts, i), &mut packed);
         s.absorb(&packed);
     }
 

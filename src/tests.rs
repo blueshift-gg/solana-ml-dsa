@@ -4,8 +4,11 @@
 use crate::ml_dsa_44::{PreparedPoly, PreparedVerifyingKey};
 use crate::ntt::{PLANTARD, ZETAS};
 use crate::params::*;
-use crate::reduce::{QINV64, plantard};
-use crate::rounding::w1_coefficient;
+use crate::reduce::{
+    PHASE_TOLERANCE, PLANTARD_ONE, QINV64, canonical, from_phase, phase, plantard,
+    plantard_canonical, plantard_constant,
+};
+use crate::rounding::{W1_TOLERANCE, w1_coefficient, w1_of_phase};
 
 /// PQClean `montgomery_reduce`, the reference the Plantard pins compare
 /// against. The `(uint64_t)a * QINV` truncation to `int32_t` is spelled
@@ -295,17 +298,18 @@ fn unrolled_transforms_are_congruent_to_the_reference_loops() {
             assert_eq!((u[k] - r[k]).rem_euclid(Q), 0, "forward, k = {k}");
             assert!(u[k].abs() < 1 << 27, "forward bound, k = {k}");
         }
-        // Inverse inputs below Q in absolute value, the transform's contract.
+        // The inverse works on phases: in from residues below Q in
+        // absolute value, out through the standard representative.
         let mut a = [0i64; N];
         for v in a.iter_mut() {
             *v = (xorshift(&mut x) % (2 * Q as u64 - 1)) as i64 - (Q - 1);
         }
         unit(&mut a);
-        let mut u = a;
+        let mut u = a.map(|v| phase(v, PLANTARD_ONE));
         let mut r = a;
         crate::ntt::invntt(&mut u);
         for v in u.iter_mut() {
-            *v = montgomery_reduce(crate::ml_dsa_44::INVNTT_SCALE * *v);
+            *v = montgomery_reduce(crate::ml_dsa_44::INVNTT_SCALE * canonical(*v));
         }
         invntt_reference(&mut r);
         for k in 0..N {
@@ -316,15 +320,18 @@ fn unrolled_transforms_are_congruent_to_the_reference_loops() {
 
 /// Interval arithmetic over the reference schedule (the written-out
 /// transforms perform the same butterflies, in an order that changes no
-/// value): every Plantard input must lie within `±Q·2^8`, the inverse
-/// output within `reduce32`'s domain, and the row accumulator within the
-/// Plantard reduction's `Q^2·2^16`, for every signature encoding, valid or
-/// not.
+/// value). Forward, every Plantard input must lie within `±Q·2^8`, and the
+/// row accumulator within the Plantard reduction's `Q^2·2^16`, for every
+/// signature encoding, valid or not. Inverse, where coefficients are
+/// phases, the quantity is the phase error: every difference brought back
+/// to a residue, and every output, must be within what recovers it.
 #[test]
 fn every_bound_the_arithmetic_relies_on_holds() {
     const PLANTARD_IN: i64 = Q << 8;
     const PLANTARD_OUT: (i64, i64) = (-(Q + 1) / 2, (Q - 1) / 2);
-    const REDUCE32_IN: i64 = (1 << 31) - (1 << 22) - 1;
+    // `phase(v, b)` for a residue `v` out of `from_phase` and a centred
+    // constant `b`: `|v · b| / Q + 1`.
+    const PRODUCT_ERROR: i128 = ((Q as i128 + 1) / 2 * (Q as i128 / 2)) / Q as i128 + 1;
     type Interval = (i64, i64);
 
     fn forward(mut a: [Interval; N]) -> [Interval; N] {
@@ -349,30 +356,40 @@ fn every_bound_the_arithmetic_relies_on_holds() {
         a
     }
 
-    fn inverse(mut a: [Interval; N]) -> [Interval; N] {
+    /// Phase errors out of the inverse transform, from the error every
+    /// input carries.
+    fn inverse(input: i128) -> [i128; N] {
+        let mut e = [input; N];
         let mut len = 1;
         while len < N {
             let mut start = 0;
             while start < N {
                 for j in start..start + len {
-                    let (t, u) = (a[j], a[j + len]);
-                    let diff = (t.0 - u.1, t.1 - u.0);
+                    // The sum and the difference both carry both errors.
+                    let both = e[j] + e[j + len];
                     assert!(
-                        -PLANTARD_IN <= diff.0 && diff.1 <= PLANTARD_IN,
-                        "inverse len {len} j {j}: {diff:?}"
+                        both <= PHASE_TOLERANCE as i128,
+                        "inverse len {len} j {j}: {both}"
                     );
-                    a[j] = (t.0 + u.0, t.1 + u.1);
-                    a[j + len] = PLANTARD_OUT;
+                    e[j] = both;
+                    e[j + len] = PRODUCT_ERROR;
                 }
                 start += 2 * len;
             }
+            // After the third layer the sums of inputs alone are renewed.
+            if len == 4 {
+                for j in (0..N).step_by(8) {
+                    assert!(e[j] <= PHASE_TOLERANCE as i128, "renewal {j}: {}", e[j]);
+                    e[j] = PRODUCT_ERROR;
+                }
+            }
             len <<= 1;
         }
-        a
+        e
     }
 
-    // z from any 18-bit encoding, c from SampleInBall.
-    let z_hat = forward([(GAMMA1 - (1 << 18) + 1, GAMMA1); N]);
+    // −z from any 18-bit encoding, c from SampleInBall.
+    let z_hat = forward([(-GAMMA1, (1 << 18) - 1 - GAMMA1); N]);
     let c_hat = forward([(-1, 1); N]);
     let z_max = z_hat
         .iter()
@@ -385,19 +402,71 @@ fn every_bound_the_arithmetic_relies_on_holds() {
         .max()
         .unwrap();
     // The prepared key's words at any 32-bit value, not only below Q: bytes
-    // read from an account are never out of the arithmetic's range.
+    // read from an account never overflow the accumulator, and the raw-key
+    // path's reduction of it is within range.
     let acc_max = 4 * u32::MAX as i128 * z_max as i128 + u32::MAX as i128 * c_max as i128;
     assert!(
         acc_max <= ((Q as i128) * (Q as i128)) << 16,
         "row accumulator {acc_max}"
     );
+    // The prepared-key row's phase is `phase(acc, QINV64)`, error
+    // `|acc| / Q + 1`; the raw-key row's is a product's, which is smaller.
+    let row_error = acc_max / Q as i128 + 1;
+    assert!(PRODUCT_ERROR <= row_error);
 
-    let w = inverse([PLANTARD_OUT; N]);
-    for (k, &(lo, hi)) in w.iter().enumerate() {
+    for (k, &e) in inverse(row_error).iter().enumerate() {
+        // The high bits of every coefficient, the residue of a hinted one.
         assert!(
-            -REDUCE32_IN <= lo && hi <= REDUCE32_IN,
-            "inverse output {k}: ({lo}, {hi})"
+            e <= W1_TOLERANCE as i128 && e <= PHASE_TOLERANCE as i128,
+            "inverse output {k}: {e}"
         );
+    }
+}
+
+/// A phase is `2^64 · r / Q` up to the error `phase` documents, for the
+/// twiddles, the row reduction and the renewal constant.
+#[test]
+fn phase_error_is_within_the_product_over_q() {
+    let nominal = |r: i64| ((r.rem_euclid(Q) as u128) << 64) / Q as u128;
+    let check = |a: i64, b_qinv: u64, b_abs: i128, what: &str| {
+        let r = plantard(a, b_qinv);
+        let error = (phase(a, b_qinv) as u64).wrapping_sub(nominal(r) as u64) as i64;
+        let bound = (a.unsigned_abs() as i128 * b_abs) / Q as i128 + 2;
+        assert!((error as i128).abs() <= bound, "{what}, a = {a}: {error}");
+    };
+    let mut x = 0x0123_4567_89ab_cdefu64;
+    for _ in 0..2_000 {
+        // Residues, as the inverse transform multiplies them.
+        let a = (xorshift(&mut x) % (Q as u64 + 2)) as i64 - (Q + 1) / 2;
+        for &twiddle in &PLANTARD[1..] {
+            check(a, twiddle, Q as i128 / 2, "twiddle");
+            check(a, twiddle.wrapping_neg(), Q as i128 / 2, "twiddle");
+        }
+        check(a, PLANTARD_ONE, Q as i128 / 2, "one");
+        // Row accumulators, below 2^53.
+        let c = (xorshift(&mut x) >> 10) as i64 - (1 << 53);
+        check(c, QINV64, 1, "row");
+    }
+}
+
+/// On every residue, with the phase error at both ends of what each
+/// reader admits: `from_phase` and `canonical` recover the residue, and
+/// `w1_of_phase` is its high bits.
+#[test]
+fn phase_readers_are_exact_within_their_tolerance() {
+    for r in 0..Q {
+        let nominal = (((r as u128) << 64) / Q as u128) as u64;
+        for e in [-PHASE_TOLERANCE, 0, PHASE_TOLERANCE] {
+            let p = nominal.wrapping_add(e as u64) as i64;
+            let v = from_phase(p);
+            assert_eq!(v.rem_euclid(Q), r, "from_phase, r = {r}, e = {e}");
+            assert!((-(Q + 1) / 2..=Q / 2).contains(&v), "range, r = {r}");
+            assert_eq!(canonical(p), r, "canonical, r = {r}, e = {e}");
+        }
+        for e in [-W1_TOLERANCE, 0, W1_TOLERANCE] {
+            let p = nominal.wrapping_add(e as u64) as i64;
+            assert_eq!(w1_of_phase(p), w1_coefficient(r, false), "r = {r}, e = {e}");
+        }
     }
 }
 
@@ -435,11 +504,49 @@ fn plantard_exhaustive_on_extreme_constants() {
     }
 }
 
+/// Canonical-output Plantard is the standard representative of the
+/// reference's twiddle product for every twiddle, negated or not, over
+/// `|a| ≤ 2^31` including both ends, and of `a · m` for any constant.
+#[test]
+fn canonical_plantard_is_the_standard_representative() {
+    let bound = 1i64 << 31;
+    let mut x = 0x9e37_79b9_7f4a_7c15u64;
+    let mut input = |i: usize| match i {
+        0 => -bound,
+        1 => bound,
+        2 => 0,
+        _ => (xorshift(&mut x) % (2 * bound as u64 + 1)) as i64 - bound,
+    };
+    for k in 1..N {
+        for i in 0..1000 {
+            let a = input(i);
+            let r = plantard_canonical(a, PLANTARD[k]);
+            let reference = montgomery_reduce(ZETAS[k] * a).rem_euclid(Q);
+            assert_eq!(r, reference, "k = {k}, a = {a}");
+            let r = plantard_canonical(a, PLANTARD[k].wrapping_neg());
+            let reference = montgomery_reduce(-ZETAS[k] * a).rem_euclid(Q);
+            assert_eq!(r, reference, "negated k = {k}, a = {a}");
+        }
+    }
+    for m in [0, 1, 2, Q / 2, Q - 1] {
+        let constant = plantard_constant(m);
+        for i in 0..20_000 {
+            let a = input(i);
+            let expected = (a as i128 * m as i128).rem_euclid(Q as i128) as i64;
+            assert_eq!(
+                plantard_canonical(a, constant),
+                expected,
+                "a = {a}, m = {m}"
+            );
+        }
+    }
+}
+
 /// The table-scaling constant multiplies by `−f` modulo Q over the inputs
 /// registration feeds it.
 #[test]
 fn table_scaling_constant_multiplies_by_minus_f() {
-    let m = crate::reduce::plantard_constant(-crate::ml_dsa_44::INVNTT_SCALE);
+    let m = plantard_constant(-crate::ml_dsa_44::INVNTT_SCALE);
     let mut x = 0x1234_5678_9abc_def1u64;
     for i in 0..200_000 {
         let a = match i {
@@ -449,7 +556,7 @@ fn table_scaling_constant_multiplies_by_minus_f() {
             3 => 1 << 26,
             _ => (xorshift(&mut x) % (1u64 << 27)) as i64 - (1 << 26),
         };
-        let r = crate::reduce::caddq(plantard(a, m));
+        let r = plantard_canonical(a, m);
         let expected =
             (a as i128 * -(crate::ml_dsa_44::INVNTT_SCALE as i128)).rem_euclid(Q as i128) as i64;
         assert_eq!(r, expected, "a = {a}");

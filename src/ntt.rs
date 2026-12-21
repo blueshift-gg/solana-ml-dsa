@@ -13,12 +13,15 @@
 //! coefficient is congruent to the reference's, in half the range.
 //!
 //! Plantard admits inputs up to `Q · 2^8`. Forward inputs are below `2^17`
-//! and grow by under `Q/2` per layer; inverse inputs are below `Q` and at
-//! most double per layer over the seven layers before the last multiply.
+//! and grow by under `Q/2` per layer. The inverse transform works on
+//! phases, the value between Plantard's two steps, where sums cannot grow:
+//! its inputs are the row accumulators after one multiplication, and its
+//! outputs go to the high-bits rounding as they are, so neither end of it
+//! pays for a reduction.
 
 use crate::params::{N, Q};
 use crate::reduce::mul_mod;
-use crate::reduce::{plantard, plantard_constant};
+use crate::reduce::{PLANTARD_ONE, from_phase, phase, plantard, plantard_constant};
 
 /// `ζ^brv8(k) · 2^32 mod Q`, centred, PQClean `ntt.c`; index 0 unused.
 pub const ZETAS: [i64; N] = [
@@ -88,274 +91,111 @@ const fn ct(a: &mut [i64; N], j: usize, len: usize, zeta: u64) {
     a[j] += t;
 }
 
-/// `a[j], a[j + len] ← a[j] + a[j + len], t` with `t ≡ ζ · (a[j] − a[j + len])`.
+/// `a[j], a[j + len] ← a[j] + a[j + len], ζ · (a[j] − a[j + len])` on
+/// phases ([`phase`]): the sum is a wrapping add, and the difference is
+/// brought back to a residue only to be multiplied into a phase again.
 #[inline(always)]
 const fn gs(a: &mut [i64; N], j: usize, len: usize, zeta: u64) {
     let t = a[j];
     let u = a[j + len];
-    a[j] = t + u;
-    a[j + len] = plantard(t - u, zeta);
+    a[j] = t.wrapping_add(u);
+    a[j + len] = phase(from_phase(t.wrapping_sub(u)), zeta);
+}
+
+/// The first two layers on coefficients `j, j + 64, j + 128, j + 192`,
+/// given and returned in that order: these four meet no others there.
+#[inline(always)]
+pub const fn top(x: [i64; 4]) -> [i64; 4] {
+    let p = &PLANTARD;
+    let t = plantard(x[2], p[1]);
+    let (a0, a2) = (x[0] + t, x[0] - t);
+    let t = plantard(x[3], p[1]);
+    let (a1, a3) = (x[1] + t, x[1] - t);
+    let t = plantard(a1, p[2]);
+    let (b0, b1) = (a0 + t, a0 - t);
+    let t = plantard(a3, p[3]);
+    [b0, b1, a2 + t, a2 - t]
+}
+
+/// [`top`] in place.
+#[inline(always)]
+const fn top_at(a: &mut [i64; N], j: usize) {
+    [a[j], a[j + 64], a[j + 128], a[j + 192]] = top([a[j], a[j + 64], a[j + 128], a[j + 192]]);
 }
 
 /// Forward NTT in place, output in bit-reversed order.
 pub const fn ntt(a: &mut [i64; N]) {
+    top_at(a, 0);
+    top_at(a, 1);
+    top_at(a, 2);
+    top_at(a, 3);
+    top_at(a, 4);
+    top_at(a, 5);
+    top_at(a, 6);
+    top_at(a, 7);
+    top_at(a, 8);
+    top_at(a, 9);
+    top_at(a, 10);
+    top_at(a, 11);
+    top_at(a, 12);
+    top_at(a, 13);
+    top_at(a, 14);
+    top_at(a, 15);
+    top_at(a, 16);
+    top_at(a, 17);
+    top_at(a, 18);
+    top_at(a, 19);
+    top_at(a, 20);
+    top_at(a, 21);
+    top_at(a, 22);
+    top_at(a, 23);
+    top_at(a, 24);
+    top_at(a, 25);
+    top_at(a, 26);
+    top_at(a, 27);
+    top_at(a, 28);
+    top_at(a, 29);
+    top_at(a, 30);
+    top_at(a, 31);
+    top_at(a, 32);
+    top_at(a, 33);
+    top_at(a, 34);
+    top_at(a, 35);
+    top_at(a, 36);
+    top_at(a, 37);
+    top_at(a, 38);
+    top_at(a, 39);
+    top_at(a, 40);
+    top_at(a, 41);
+    top_at(a, 42);
+    top_at(a, 43);
+    top_at(a, 44);
+    top_at(a, 45);
+    top_at(a, 46);
+    top_at(a, 47);
+    top_at(a, 48);
+    top_at(a, 49);
+    top_at(a, 50);
+    top_at(a, 51);
+    top_at(a, 52);
+    top_at(a, 53);
+    top_at(a, 54);
+    top_at(a, 55);
+    top_at(a, 56);
+    top_at(a, 57);
+    top_at(a, 58);
+    top_at(a, 59);
+    top_at(a, 60);
+    top_at(a, 61);
+    top_at(a, 62);
+    top_at(a, 63);
+    after_top(a);
+}
+
+/// The forward NTT's last six layers, in place: what remains once every
+/// coefficient has been through [`top`].
+pub const fn after_top(a: &mut [i64; N]) {
     let p = &PLANTARD;
-    ct(a, 0, 128, p[1]);
-    ct(a, 64, 128, p[1]);
-    ct(a, 0, 64, p[2]);
-    ct(a, 128, 64, p[3]);
-    ct(a, 1, 128, p[1]);
-    ct(a, 65, 128, p[1]);
-    ct(a, 1, 64, p[2]);
-    ct(a, 129, 64, p[3]);
-    ct(a, 2, 128, p[1]);
-    ct(a, 66, 128, p[1]);
-    ct(a, 2, 64, p[2]);
-    ct(a, 130, 64, p[3]);
-    ct(a, 3, 128, p[1]);
-    ct(a, 67, 128, p[1]);
-    ct(a, 3, 64, p[2]);
-    ct(a, 131, 64, p[3]);
-    ct(a, 4, 128, p[1]);
-    ct(a, 68, 128, p[1]);
-    ct(a, 4, 64, p[2]);
-    ct(a, 132, 64, p[3]);
-    ct(a, 5, 128, p[1]);
-    ct(a, 69, 128, p[1]);
-    ct(a, 5, 64, p[2]);
-    ct(a, 133, 64, p[3]);
-    ct(a, 6, 128, p[1]);
-    ct(a, 70, 128, p[1]);
-    ct(a, 6, 64, p[2]);
-    ct(a, 134, 64, p[3]);
-    ct(a, 7, 128, p[1]);
-    ct(a, 71, 128, p[1]);
-    ct(a, 7, 64, p[2]);
-    ct(a, 135, 64, p[3]);
-    ct(a, 8, 128, p[1]);
-    ct(a, 72, 128, p[1]);
-    ct(a, 8, 64, p[2]);
-    ct(a, 136, 64, p[3]);
-    ct(a, 9, 128, p[1]);
-    ct(a, 73, 128, p[1]);
-    ct(a, 9, 64, p[2]);
-    ct(a, 137, 64, p[3]);
-    ct(a, 10, 128, p[1]);
-    ct(a, 74, 128, p[1]);
-    ct(a, 10, 64, p[2]);
-    ct(a, 138, 64, p[3]);
-    ct(a, 11, 128, p[1]);
-    ct(a, 75, 128, p[1]);
-    ct(a, 11, 64, p[2]);
-    ct(a, 139, 64, p[3]);
-    ct(a, 12, 128, p[1]);
-    ct(a, 76, 128, p[1]);
-    ct(a, 12, 64, p[2]);
-    ct(a, 140, 64, p[3]);
-    ct(a, 13, 128, p[1]);
-    ct(a, 77, 128, p[1]);
-    ct(a, 13, 64, p[2]);
-    ct(a, 141, 64, p[3]);
-    ct(a, 14, 128, p[1]);
-    ct(a, 78, 128, p[1]);
-    ct(a, 14, 64, p[2]);
-    ct(a, 142, 64, p[3]);
-    ct(a, 15, 128, p[1]);
-    ct(a, 79, 128, p[1]);
-    ct(a, 15, 64, p[2]);
-    ct(a, 143, 64, p[3]);
-    ct(a, 16, 128, p[1]);
-    ct(a, 80, 128, p[1]);
-    ct(a, 16, 64, p[2]);
-    ct(a, 144, 64, p[3]);
-    ct(a, 17, 128, p[1]);
-    ct(a, 81, 128, p[1]);
-    ct(a, 17, 64, p[2]);
-    ct(a, 145, 64, p[3]);
-    ct(a, 18, 128, p[1]);
-    ct(a, 82, 128, p[1]);
-    ct(a, 18, 64, p[2]);
-    ct(a, 146, 64, p[3]);
-    ct(a, 19, 128, p[1]);
-    ct(a, 83, 128, p[1]);
-    ct(a, 19, 64, p[2]);
-    ct(a, 147, 64, p[3]);
-    ct(a, 20, 128, p[1]);
-    ct(a, 84, 128, p[1]);
-    ct(a, 20, 64, p[2]);
-    ct(a, 148, 64, p[3]);
-    ct(a, 21, 128, p[1]);
-    ct(a, 85, 128, p[1]);
-    ct(a, 21, 64, p[2]);
-    ct(a, 149, 64, p[3]);
-    ct(a, 22, 128, p[1]);
-    ct(a, 86, 128, p[1]);
-    ct(a, 22, 64, p[2]);
-    ct(a, 150, 64, p[3]);
-    ct(a, 23, 128, p[1]);
-    ct(a, 87, 128, p[1]);
-    ct(a, 23, 64, p[2]);
-    ct(a, 151, 64, p[3]);
-    ct(a, 24, 128, p[1]);
-    ct(a, 88, 128, p[1]);
-    ct(a, 24, 64, p[2]);
-    ct(a, 152, 64, p[3]);
-    ct(a, 25, 128, p[1]);
-    ct(a, 89, 128, p[1]);
-    ct(a, 25, 64, p[2]);
-    ct(a, 153, 64, p[3]);
-    ct(a, 26, 128, p[1]);
-    ct(a, 90, 128, p[1]);
-    ct(a, 26, 64, p[2]);
-    ct(a, 154, 64, p[3]);
-    ct(a, 27, 128, p[1]);
-    ct(a, 91, 128, p[1]);
-    ct(a, 27, 64, p[2]);
-    ct(a, 155, 64, p[3]);
-    ct(a, 28, 128, p[1]);
-    ct(a, 92, 128, p[1]);
-    ct(a, 28, 64, p[2]);
-    ct(a, 156, 64, p[3]);
-    ct(a, 29, 128, p[1]);
-    ct(a, 93, 128, p[1]);
-    ct(a, 29, 64, p[2]);
-    ct(a, 157, 64, p[3]);
-    ct(a, 30, 128, p[1]);
-    ct(a, 94, 128, p[1]);
-    ct(a, 30, 64, p[2]);
-    ct(a, 158, 64, p[3]);
-    ct(a, 31, 128, p[1]);
-    ct(a, 95, 128, p[1]);
-    ct(a, 31, 64, p[2]);
-    ct(a, 159, 64, p[3]);
-    ct(a, 32, 128, p[1]);
-    ct(a, 96, 128, p[1]);
-    ct(a, 32, 64, p[2]);
-    ct(a, 160, 64, p[3]);
-    ct(a, 33, 128, p[1]);
-    ct(a, 97, 128, p[1]);
-    ct(a, 33, 64, p[2]);
-    ct(a, 161, 64, p[3]);
-    ct(a, 34, 128, p[1]);
-    ct(a, 98, 128, p[1]);
-    ct(a, 34, 64, p[2]);
-    ct(a, 162, 64, p[3]);
-    ct(a, 35, 128, p[1]);
-    ct(a, 99, 128, p[1]);
-    ct(a, 35, 64, p[2]);
-    ct(a, 163, 64, p[3]);
-    ct(a, 36, 128, p[1]);
-    ct(a, 100, 128, p[1]);
-    ct(a, 36, 64, p[2]);
-    ct(a, 164, 64, p[3]);
-    ct(a, 37, 128, p[1]);
-    ct(a, 101, 128, p[1]);
-    ct(a, 37, 64, p[2]);
-    ct(a, 165, 64, p[3]);
-    ct(a, 38, 128, p[1]);
-    ct(a, 102, 128, p[1]);
-    ct(a, 38, 64, p[2]);
-    ct(a, 166, 64, p[3]);
-    ct(a, 39, 128, p[1]);
-    ct(a, 103, 128, p[1]);
-    ct(a, 39, 64, p[2]);
-    ct(a, 167, 64, p[3]);
-    ct(a, 40, 128, p[1]);
-    ct(a, 104, 128, p[1]);
-    ct(a, 40, 64, p[2]);
-    ct(a, 168, 64, p[3]);
-    ct(a, 41, 128, p[1]);
-    ct(a, 105, 128, p[1]);
-    ct(a, 41, 64, p[2]);
-    ct(a, 169, 64, p[3]);
-    ct(a, 42, 128, p[1]);
-    ct(a, 106, 128, p[1]);
-    ct(a, 42, 64, p[2]);
-    ct(a, 170, 64, p[3]);
-    ct(a, 43, 128, p[1]);
-    ct(a, 107, 128, p[1]);
-    ct(a, 43, 64, p[2]);
-    ct(a, 171, 64, p[3]);
-    ct(a, 44, 128, p[1]);
-    ct(a, 108, 128, p[1]);
-    ct(a, 44, 64, p[2]);
-    ct(a, 172, 64, p[3]);
-    ct(a, 45, 128, p[1]);
-    ct(a, 109, 128, p[1]);
-    ct(a, 45, 64, p[2]);
-    ct(a, 173, 64, p[3]);
-    ct(a, 46, 128, p[1]);
-    ct(a, 110, 128, p[1]);
-    ct(a, 46, 64, p[2]);
-    ct(a, 174, 64, p[3]);
-    ct(a, 47, 128, p[1]);
-    ct(a, 111, 128, p[1]);
-    ct(a, 47, 64, p[2]);
-    ct(a, 175, 64, p[3]);
-    ct(a, 48, 128, p[1]);
-    ct(a, 112, 128, p[1]);
-    ct(a, 48, 64, p[2]);
-    ct(a, 176, 64, p[3]);
-    ct(a, 49, 128, p[1]);
-    ct(a, 113, 128, p[1]);
-    ct(a, 49, 64, p[2]);
-    ct(a, 177, 64, p[3]);
-    ct(a, 50, 128, p[1]);
-    ct(a, 114, 128, p[1]);
-    ct(a, 50, 64, p[2]);
-    ct(a, 178, 64, p[3]);
-    ct(a, 51, 128, p[1]);
-    ct(a, 115, 128, p[1]);
-    ct(a, 51, 64, p[2]);
-    ct(a, 179, 64, p[3]);
-    ct(a, 52, 128, p[1]);
-    ct(a, 116, 128, p[1]);
-    ct(a, 52, 64, p[2]);
-    ct(a, 180, 64, p[3]);
-    ct(a, 53, 128, p[1]);
-    ct(a, 117, 128, p[1]);
-    ct(a, 53, 64, p[2]);
-    ct(a, 181, 64, p[3]);
-    ct(a, 54, 128, p[1]);
-    ct(a, 118, 128, p[1]);
-    ct(a, 54, 64, p[2]);
-    ct(a, 182, 64, p[3]);
-    ct(a, 55, 128, p[1]);
-    ct(a, 119, 128, p[1]);
-    ct(a, 55, 64, p[2]);
-    ct(a, 183, 64, p[3]);
-    ct(a, 56, 128, p[1]);
-    ct(a, 120, 128, p[1]);
-    ct(a, 56, 64, p[2]);
-    ct(a, 184, 64, p[3]);
-    ct(a, 57, 128, p[1]);
-    ct(a, 121, 128, p[1]);
-    ct(a, 57, 64, p[2]);
-    ct(a, 185, 64, p[3]);
-    ct(a, 58, 128, p[1]);
-    ct(a, 122, 128, p[1]);
-    ct(a, 58, 64, p[2]);
-    ct(a, 186, 64, p[3]);
-    ct(a, 59, 128, p[1]);
-    ct(a, 123, 128, p[1]);
-    ct(a, 59, 64, p[2]);
-    ct(a, 187, 64, p[3]);
-    ct(a, 60, 128, p[1]);
-    ct(a, 124, 128, p[1]);
-    ct(a, 60, 64, p[2]);
-    ct(a, 188, 64, p[3]);
-    ct(a, 61, 128, p[1]);
-    ct(a, 125, 128, p[1]);
-    ct(a, 61, 64, p[2]);
-    ct(a, 189, 64, p[3]);
-    ct(a, 62, 128, p[1]);
-    ct(a, 126, 128, p[1]);
-    ct(a, 62, 64, p[2]);
-    ct(a, 190, 64, p[3]);
-    ct(a, 63, 128, p[1]);
-    ct(a, 127, 128, p[1]);
-    ct(a, 63, 64, p[2]);
-    ct(a, 191, 64, p[3]);
     ct(a, 0, 32, p[4]);
     ct(a, 16, 32, p[4]);
     ct(a, 0, 16, p[8]);
@@ -1126,8 +966,20 @@ pub const fn ntt(a: &mut [i64; N]) {
     ct(a, 254, 1, p[255]);
 }
 
-/// Inverse NTT in place, without the reference's final `× f · 2^-32` pass.
-/// Inputs below Q in absolute value; outputs unreduced, below `2^7 · Q`.
+/// A fresh phase of the residue `a[j]` holds: its error is a product's
+/// again, whatever it had grown to.
+#[inline(always)]
+const fn renew(a: &mut [i64; N], j: usize) {
+    a[j] = phase(from_phase(a[j]), PLANTARD_ONE);
+}
+
+/// Inverse NTT in place, without the reference's final `× f · 2^-32` pass,
+/// on phases: input and output coefficient `k` is the phase of the residue
+/// the reference holds there. Phase errors add in the sums and start afresh
+/// in each product. Only the coefficients that are sums of inputs alone
+/// carry the input errors, doubling per layer; after the third layer these
+/// are the 32 at multiples of 8, and they are renewed there, before two of
+/// them meet in a difference that would be beyond recovery.
 pub const fn invntt(a: &mut [i64; N]) {
     let p = &PLANTARD;
     gs(a, 0, 1, p[255].wrapping_neg());
@@ -1388,6 +1240,8 @@ pub const fn invntt(a: &mut [i64; N]) {
     gs(a, 253, 2, p[64].wrapping_neg());
     gs(a, 0, 4, p[63].wrapping_neg());
     gs(a, 8, 4, p[62].wrapping_neg());
+    renew(a, 0);
+    renew(a, 8);
     gs(a, 0, 8, p[31].wrapping_neg());
     gs(a, 4, 8, p[31].wrapping_neg());
     gs(a, 1, 4, p[63].wrapping_neg());
@@ -1404,6 +1258,8 @@ pub const fn invntt(a: &mut [i64; N]) {
     gs(a, 7, 8, p[31].wrapping_neg());
     gs(a, 16, 4, p[61].wrapping_neg());
     gs(a, 24, 4, p[60].wrapping_neg());
+    renew(a, 16);
+    renew(a, 24);
     gs(a, 16, 8, p[30].wrapping_neg());
     gs(a, 20, 8, p[30].wrapping_neg());
     gs(a, 17, 4, p[61].wrapping_neg());
@@ -1420,6 +1276,8 @@ pub const fn invntt(a: &mut [i64; N]) {
     gs(a, 23, 8, p[30].wrapping_neg());
     gs(a, 32, 4, p[59].wrapping_neg());
     gs(a, 40, 4, p[58].wrapping_neg());
+    renew(a, 32);
+    renew(a, 40);
     gs(a, 32, 8, p[29].wrapping_neg());
     gs(a, 36, 8, p[29].wrapping_neg());
     gs(a, 33, 4, p[59].wrapping_neg());
@@ -1436,6 +1294,8 @@ pub const fn invntt(a: &mut [i64; N]) {
     gs(a, 39, 8, p[29].wrapping_neg());
     gs(a, 48, 4, p[57].wrapping_neg());
     gs(a, 56, 4, p[56].wrapping_neg());
+    renew(a, 48);
+    renew(a, 56);
     gs(a, 48, 8, p[28].wrapping_neg());
     gs(a, 52, 8, p[28].wrapping_neg());
     gs(a, 49, 4, p[57].wrapping_neg());
@@ -1452,6 +1312,8 @@ pub const fn invntt(a: &mut [i64; N]) {
     gs(a, 55, 8, p[28].wrapping_neg());
     gs(a, 64, 4, p[55].wrapping_neg());
     gs(a, 72, 4, p[54].wrapping_neg());
+    renew(a, 64);
+    renew(a, 72);
     gs(a, 64, 8, p[27].wrapping_neg());
     gs(a, 68, 8, p[27].wrapping_neg());
     gs(a, 65, 4, p[55].wrapping_neg());
@@ -1468,6 +1330,8 @@ pub const fn invntt(a: &mut [i64; N]) {
     gs(a, 71, 8, p[27].wrapping_neg());
     gs(a, 80, 4, p[53].wrapping_neg());
     gs(a, 88, 4, p[52].wrapping_neg());
+    renew(a, 80);
+    renew(a, 88);
     gs(a, 80, 8, p[26].wrapping_neg());
     gs(a, 84, 8, p[26].wrapping_neg());
     gs(a, 81, 4, p[53].wrapping_neg());
@@ -1484,6 +1348,8 @@ pub const fn invntt(a: &mut [i64; N]) {
     gs(a, 87, 8, p[26].wrapping_neg());
     gs(a, 96, 4, p[51].wrapping_neg());
     gs(a, 104, 4, p[50].wrapping_neg());
+    renew(a, 96);
+    renew(a, 104);
     gs(a, 96, 8, p[25].wrapping_neg());
     gs(a, 100, 8, p[25].wrapping_neg());
     gs(a, 97, 4, p[51].wrapping_neg());
@@ -1500,6 +1366,8 @@ pub const fn invntt(a: &mut [i64; N]) {
     gs(a, 103, 8, p[25].wrapping_neg());
     gs(a, 112, 4, p[49].wrapping_neg());
     gs(a, 120, 4, p[48].wrapping_neg());
+    renew(a, 112);
+    renew(a, 120);
     gs(a, 112, 8, p[24].wrapping_neg());
     gs(a, 116, 8, p[24].wrapping_neg());
     gs(a, 113, 4, p[49].wrapping_neg());
@@ -1516,6 +1384,8 @@ pub const fn invntt(a: &mut [i64; N]) {
     gs(a, 119, 8, p[24].wrapping_neg());
     gs(a, 128, 4, p[47].wrapping_neg());
     gs(a, 136, 4, p[46].wrapping_neg());
+    renew(a, 128);
+    renew(a, 136);
     gs(a, 128, 8, p[23].wrapping_neg());
     gs(a, 132, 8, p[23].wrapping_neg());
     gs(a, 129, 4, p[47].wrapping_neg());
@@ -1532,6 +1402,8 @@ pub const fn invntt(a: &mut [i64; N]) {
     gs(a, 135, 8, p[23].wrapping_neg());
     gs(a, 144, 4, p[45].wrapping_neg());
     gs(a, 152, 4, p[44].wrapping_neg());
+    renew(a, 144);
+    renew(a, 152);
     gs(a, 144, 8, p[22].wrapping_neg());
     gs(a, 148, 8, p[22].wrapping_neg());
     gs(a, 145, 4, p[45].wrapping_neg());
@@ -1548,6 +1420,8 @@ pub const fn invntt(a: &mut [i64; N]) {
     gs(a, 151, 8, p[22].wrapping_neg());
     gs(a, 160, 4, p[43].wrapping_neg());
     gs(a, 168, 4, p[42].wrapping_neg());
+    renew(a, 160);
+    renew(a, 168);
     gs(a, 160, 8, p[21].wrapping_neg());
     gs(a, 164, 8, p[21].wrapping_neg());
     gs(a, 161, 4, p[43].wrapping_neg());
@@ -1564,6 +1438,8 @@ pub const fn invntt(a: &mut [i64; N]) {
     gs(a, 167, 8, p[21].wrapping_neg());
     gs(a, 176, 4, p[41].wrapping_neg());
     gs(a, 184, 4, p[40].wrapping_neg());
+    renew(a, 176);
+    renew(a, 184);
     gs(a, 176, 8, p[20].wrapping_neg());
     gs(a, 180, 8, p[20].wrapping_neg());
     gs(a, 177, 4, p[41].wrapping_neg());
@@ -1580,6 +1456,8 @@ pub const fn invntt(a: &mut [i64; N]) {
     gs(a, 183, 8, p[20].wrapping_neg());
     gs(a, 192, 4, p[39].wrapping_neg());
     gs(a, 200, 4, p[38].wrapping_neg());
+    renew(a, 192);
+    renew(a, 200);
     gs(a, 192, 8, p[19].wrapping_neg());
     gs(a, 196, 8, p[19].wrapping_neg());
     gs(a, 193, 4, p[39].wrapping_neg());
@@ -1596,6 +1474,8 @@ pub const fn invntt(a: &mut [i64; N]) {
     gs(a, 199, 8, p[19].wrapping_neg());
     gs(a, 208, 4, p[37].wrapping_neg());
     gs(a, 216, 4, p[36].wrapping_neg());
+    renew(a, 208);
+    renew(a, 216);
     gs(a, 208, 8, p[18].wrapping_neg());
     gs(a, 212, 8, p[18].wrapping_neg());
     gs(a, 209, 4, p[37].wrapping_neg());
@@ -1612,6 +1492,8 @@ pub const fn invntt(a: &mut [i64; N]) {
     gs(a, 215, 8, p[18].wrapping_neg());
     gs(a, 224, 4, p[35].wrapping_neg());
     gs(a, 232, 4, p[34].wrapping_neg());
+    renew(a, 224);
+    renew(a, 232);
     gs(a, 224, 8, p[17].wrapping_neg());
     gs(a, 228, 8, p[17].wrapping_neg());
     gs(a, 225, 4, p[35].wrapping_neg());
@@ -1628,6 +1510,8 @@ pub const fn invntt(a: &mut [i64; N]) {
     gs(a, 231, 8, p[17].wrapping_neg());
     gs(a, 240, 4, p[33].wrapping_neg());
     gs(a, 248, 4, p[32].wrapping_neg());
+    renew(a, 240);
+    renew(a, 248);
     gs(a, 240, 8, p[16].wrapping_neg());
     gs(a, 244, 8, p[16].wrapping_neg());
     gs(a, 241, 4, p[33].wrapping_neg());
