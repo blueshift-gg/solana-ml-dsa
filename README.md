@@ -81,11 +81,11 @@ Measured on SBPF v3; [benchmarks](https://github.com/blueshift-gg/solana-ml-dsa/
 
 | Operation | SHAKE CU | TurboSHAKE CU |
 |---|---:|---:|
-| Prepare a key | 1,086,923 | 664,553 |
-| Prepare one matrix polynomial | 57,405 | 33,991 |
-| Prepare one `t1` polynomial | 16,972 | 16,970 |
-| Verify with a prepared key | 261,320 | 219,177 |
-| Verify with a compact key | 1,328,354 | 863,909 |
+| Prepare a key | 1,066,639 | 644,337 |
+| Prepare one matrix polynomial | 56,371 | 32,923 |
+| Prepare one `t1` polynomial | 16,035 | 16,035 |
+| Verify with a prepared key | 231,786 | 189,732 |
+| Verify with a compact key | 1,301,272 | 836,916 |
 
 ## Tests
 
