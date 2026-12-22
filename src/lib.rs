@@ -15,10 +15,13 @@ mod tests;
 pub mod ml_dsa_44;
 
 /// Signature verification failure.
+///
+/// Every variant has a nonzero discriminant, so casting an error to `u64`
+/// never returns Solana's success code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     /// The context string exceeds 255 bytes (FIPS 204 Algorithm 3).
-    ContextTooLong,
+    ContextTooLong = 1,
     /// An encoded value or output buffer has the wrong length.
     InvalidLength,
     /// A prepared coefficient is not a canonical representative modulo Q.
