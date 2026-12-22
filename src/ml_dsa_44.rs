@@ -74,13 +74,23 @@ pub struct PreparedVerifyingKey<const TURBO: bool = false> {
     tr: [u8; TRBYTES],
 }
 
-/// One polynomial of a prepared key: 256 coefficients, 1,024 bytes.
+/// One prepared polynomial, stored as 256 little-endian 32-bit words.
 #[repr(transparent)]
-pub struct PreparedPoly(pub(crate) [u32; N]);
+pub struct PreparedPoly([u32; N]);
 
 impl PreparedPoly {
     /// The all-zero value to [`VerifyingKey::prepare_poly_into`].
     pub const ZERO: Self = Self([0; N]);
+
+    pub(crate) const fn set_coefficient(&mut self, k: usize, value: u32) {
+        self.0[k] = value.to_le();
+    }
+
+    // Keep each prepared-row load a single instruction on SBPF.
+    #[inline(always)]
+    pub(crate) const fn coefficient(&self, k: usize) -> i64 {
+        u32::from_le(self.0[k]) as i64
+    }
 
     /// The polynomial as a prepared key stores it.
     #[allow(unsafe_code)]
@@ -106,10 +116,11 @@ impl<const TURBO: bool> PreparedVerifyingKey<TURBO> {
             .flat_map(|poly| &mut poly.0)
             .zip(bytes[..Self::PUBLIC_KEY_HASH_OFFSET].as_chunks::<4>().0)
         {
-            *value = u32::from_le_bytes(*bytes);
-            if *value >= crate::params::Q as u32 {
+            let coefficient = u32::from_le_bytes(*bytes);
+            if coefficient >= crate::params::Q as u32 {
                 return Err(Error::InvalidEncoding);
             }
+            *value = coefficient.to_le();
         }
         out.tr
             .copy_from_slice(&bytes[Self::PUBLIC_KEY_HASH_OFFSET..]);

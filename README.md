@@ -61,6 +61,7 @@ fn prepare(key: &[u8], storage: &mut [u8]) -> Result<(), Error> {
 ```
 
 Storage must be `PreparedVerifyingKey::<false>::BYTE_LEN` bytes and four-byte aligned.
+Each polynomial stores 256 little-endian `u32` coefficients on every target.
 Any bytes of that length are a key: a word at or above `Q` acts as its residue,
 and no value leaves the arithmetic's range (machine-checked in `src/tests.rs`).
 Which key they are is the caller's to bind, as with a public key: store what

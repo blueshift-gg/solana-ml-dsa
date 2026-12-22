@@ -180,7 +180,7 @@ impl Poly {
     pub const fn freeze_scaled_into(&self, m_plantard: u64, out: &mut PreparedPoly) {
         let mut k = 0;
         while k < N {
-            out.0[k] = caddq(plantard(self.c[k], m_plantard)) as u32;
+            out.set_coefficient(k, caddq(plantard(self.c[k], m_plantard)) as u32);
             k += 1;
         }
     }
@@ -197,11 +197,11 @@ impl Poly {
     pub const fn row_lazy(&mut self, row: &[PreparedPoly; 5], z: [&Poly; 4], c: &Poly) {
         #[inline(always)]
         const fn at(row: &[PreparedPoly; 5], z: [&Poly; 4], c: &Poly, k: usize) -> i64 {
-            let acc = row[0].0[k] as i64 * z[0].c[k]
-                + row[1].0[k] as i64 * z[1].c[k]
-                + row[2].0[k] as i64 * z[2].c[k]
-                + row[3].0[k] as i64 * z[3].c[k]
-                - c.c[k] * row[4].0[k] as i64;
+            let acc = row[0].coefficient(k) * z[0].c[k]
+                + row[1].coefficient(k) * z[1].c[k]
+                + row[2].coefficient(k) * z[2].c[k]
+                + row[3].coefficient(k) * z[3].c[k]
+                - c.c[k] * row[4].coefficient(k);
             plantard(acc, QINV64)
         }
         let mut k = 0;
