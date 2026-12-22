@@ -384,9 +384,17 @@ fn every_bound_the_arithmetic_relies_on_holds() {
         .map(|&(lo, hi)| lo.abs().max(hi.abs()))
         .max()
         .unwrap();
+    // Transformed 10-bit t1 values also fit the prepared-word bound below.
+    let t_hat = forward([(0, 0x3ff << D); N]);
+    assert!(
+        t_hat
+            .iter()
+            .all(|&(lo, hi)| lo.abs().max(hi.abs()) < 1 << 26)
+    );
     // The prepared key's words at any 32-bit value, not only below Q: bytes
     // read from an account are never out of the arithmetic's range.
     let acc_max = 4 * u32::MAX as i128 * z_max as i128 + u32::MAX as i128 * c_max as i128;
+    assert!(acc_max <= i64::MAX as i128);
     assert!(
         acc_max <= ((Q as i128) * (Q as i128)) << 16,
         "row accumulator {acc_max}"

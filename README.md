@@ -88,15 +88,18 @@ from those bytes.
 
 ## Compute units
 
-Measured on SBPF v3; [benchmarks](https://github.com/blueshift-gg/solana-ml-dsa/blob/main/tests/sbpf.rs).
+The [SBPF v3 benchmarks](https://github.com/blueshift-gg/solana-ml-dsa/blob/main/tests/sbpf.rs)
+below use the default release profile with overflow checks off. Programs can
+keep overflow checks enabled. With checks on, standard ML-DSA-44 verification
+used 262,393 CU with a prepared key and 1,331,459 CU with a compact key.
 
 | Operation | SHAKE CU | TurboSHAKE CU |
 |---|---:|---:|
 | Prepare a key | 1,086,923 | 664,553 |
-| Prepare one matrix polynomial | 57,405 | 33,991 |
-| Prepare one `t1` polynomial | 16,972 | 16,970 |
-| Verify with a prepared key | 261,320 | 219,177 |
-| Verify with a compact key | 1,328,354 | 863,909 |
+| Prepare one matrix polynomial | 57,404 | 33,990 |
+| Prepare one `t1` polynomial | 16,971 | 16,970 |
+| Verify with a prepared key | 261,276 | 219,137 |
+| Verify with a compact key | 1,328,310 | 863,869 |
 
 ## Tests
 

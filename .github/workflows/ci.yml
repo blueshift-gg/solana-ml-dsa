@@ -45,16 +45,24 @@ jobs:
           cargo +1.88.0 build --locked --lib
 
   sbpf:
+    strategy:
+      matrix:
+        overflow_checks: ["false", "true"]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: overflow-${{ matrix.overflow_checks }}
       - run: cargo install --locked cargo-build-sbf --version 4.2.0
       # A frame over 4 KiB is only a build warning, and Mollusk runs without
       # the stack gaps that turn it into an access violation on a validator,
       # so fail on the warning in any of the suite's programs.
       - name: sbpf suite, no frame overflow
+        # Override the generated programs' unchecked release profile.
+        env:
+          CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: ${{ matrix.overflow_checks }}
         run: |
           set -o pipefail
           cargo test --test sbpf -- --nocapture --test-threads=1 2>&1 | tee sbpf.log

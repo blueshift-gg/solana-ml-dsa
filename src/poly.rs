@@ -197,11 +197,13 @@ impl Poly {
     pub const fn row_lazy(&mut self, row: &[PreparedPoly; 5], z: [&Poly; 4], c: &Poly) {
         #[inline(always)]
         const fn at(row: &[PreparedPoly; 5], z: [&Poly; 4], c: &Poly, k: usize) -> i64 {
-            let acc = row[0].coefficient(k) * z[0].c[k]
-                + row[1].coefficient(k) * z[1].c[k]
-                + row[2].coefficient(k) * z[2].c[k]
-                + row[3].coefficient(k) * z[3].c[k]
-                - c.c[k] * row[4].coefficient(k);
+            let acc = row[0]
+                .coefficient(k)
+                .wrapping_mul(z[0].c[k])
+                .wrapping_add(row[1].coefficient(k).wrapping_mul(z[1].c[k]))
+                .wrapping_add(row[2].coefficient(k).wrapping_mul(z[2].c[k]))
+                .wrapping_add(row[3].coefficient(k).wrapping_mul(z[3].c[k]))
+                .wrapping_sub(c.c[k].wrapping_mul(row[4].coefficient(k)));
             plantard(acc, QINV64)
         }
         let mut k = 0;
@@ -222,7 +224,7 @@ impl Poly {
     pub const fn add_products(&mut self, a: &Poly, z: &Poly) {
         let mut k = 0;
         while k < N {
-            self.c[k] += a.c[k] * z.c[k];
+            self.c[k] = self.c[k].wrapping_add(a.c[k].wrapping_mul(z.c[k]));
             k += 1;
         }
     }
@@ -231,7 +233,7 @@ impl Poly {
     pub const fn sub_products(&mut self, c: &Poly, t: &Poly) {
         let mut k = 0;
         while k < N {
-            self.c[k] -= c.c[k] * t.c[k];
+            self.c[k] = self.c[k].wrapping_sub(c.c[k].wrapping_mul(t.c[k]));
             k += 1;
         }
     }

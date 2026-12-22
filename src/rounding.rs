@@ -14,9 +14,9 @@ use crate::params::GAMMA2;
 /// direction of the low part's sign.
 #[inline(always)]
 pub const fn w1_coefficient(a: i64, hint: bool) -> i64 {
-    let mut a1 = (a + 127) >> 7;
-    a1 = (a1 * 11275 + (1 << 23)) >> 24;
-    let mut positive = a - a1 * 2 * GAMMA2 > 0;
+    let mut a1 = a.wrapping_add(127) >> 7;
+    a1 = a1.wrapping_mul(11275).wrapping_add(1 << 23) >> 24;
+    let mut positive = a > a1.wrapping_mul(2 * GAMMA2);
     if a1 == 44 {
         a1 = 0;
         positive = false;

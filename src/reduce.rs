@@ -12,14 +12,14 @@ use crate::params::{Q, QINV};
 /// For `a ≤ 2^31 − 2^22 − 1`, `r ≡ a (mod Q)` with `|r| ≤ 6283008`.
 #[inline(always)]
 pub const fn reduce32(a: i64) -> i64 {
-    let t = (a + (1 << 22)) >> 23;
-    a - t * Q
+    let t = a.wrapping_add(1 << 22) >> 23;
+    a.wrapping_sub(t.wrapping_mul(Q))
 }
 
 /// Adds Q if `a` is negative.
 #[inline(always)]
 pub const fn caddq(a: i64) -> i64 {
-    a + ((a >> 63) & Q)
+    a.wrapping_add((a >> 63) & Q)
 }
 
 /// `Q^-1 mod 2^64`: one Newton step `x ← x·(2 − Q·x)` on `QINV`.
@@ -38,7 +38,7 @@ pub const QINV64: u64 = {
 pub const fn plantard(a: i64, b_qinv: u64) -> i64 {
     const ALPHA: i64 = 1 << 8;
     let r = a.wrapping_mul(b_qinv as i64) >> 32;
-    ((r + ALPHA) * Q) >> 32
+    r.wrapping_add(ALPHA).wrapping_mul(Q) >> 32
 }
 
 /// `a · b mod Q` as a standard representative. Compile-time only: the

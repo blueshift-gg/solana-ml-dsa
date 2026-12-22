@@ -80,12 +80,16 @@ const MONT_INV: i64 = {
     acc
 };
 
+// The bounds in tests.rs rule out coefficient overflow. Explicit wrapping
+// keeps the unrolled butterflies within SBPF jump range even when the
+// consuming program enables overflow checks.
+
 /// `a[j], a[j + len] ← a[j] + t, a[j] − t` with `t ≡ ζ · a[j + len]`.
 #[inline(always)]
 const fn ct(a: &mut [i64; N], j: usize, len: usize, zeta: u64) {
     let t = plantard(a[j + len], zeta);
-    a[j + len] = a[j] - t;
-    a[j] += t;
+    a[j + len] = a[j].wrapping_sub(t);
+    a[j] = a[j].wrapping_add(t);
 }
 
 /// `a[j], a[j + len] ← a[j] + a[j + len], t` with `t ≡ ζ · (a[j] − a[j + len])`.
@@ -93,8 +97,8 @@ const fn ct(a: &mut [i64; N], j: usize, len: usize, zeta: u64) {
 const fn gs(a: &mut [i64; N], j: usize, len: usize, zeta: u64) {
     let t = a[j];
     let u = a[j + len];
-    a[j] = t + u;
-    a[j + len] = plantard(t - u, zeta);
+    a[j] = t.wrapping_add(u);
+    a[j + len] = plantard(t.wrapping_sub(u), zeta);
 }
 
 /// Forward NTT in place, output in bit-reversed order.
