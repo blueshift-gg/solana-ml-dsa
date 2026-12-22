@@ -66,6 +66,27 @@ test('internal calls honor non-enumerable externalMu', () => {
   expect(internal.verify(signature, mu, publicKey)).toBe(false);
 });
 
+test('all verification paths pass Noble an owned public key', () => {
+  expect.assertions(9);
+  const { publicKey, secretKey } = standard.keygen(seed);
+  const shared = new Uint8Array(new SharedArrayBuffer(publicKey.length));
+  shared.set(publicKey);
+  const observed = withVerifyCleanup({
+    ...standard,
+    internal: {
+      ...standard.internal,
+      verify(sig, msg, key, opts) {
+        expect(key.buffer).toBeInstanceOf(ArrayBuffer);
+        expect(key).toEqual(publicKey);
+        return standard.internal.verify(sig, msg, key, opts);
+      },
+    },
+  });
+  for (const signer of [observed, observed.prehash(sha512), observed.internal]) {
+    expect(signer.verify(signer.sign(message, secretKey), message, shared)).toBe(true);
+  }
+});
+
 test('verification clears only its formatted copy on success, rejection and throw', () => {
   // Retain the actual frames passed to Noble instead of relying on allocator reuse.
   const frames: Uint8Array[] = [];
