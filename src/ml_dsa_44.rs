@@ -19,7 +19,9 @@ pub(crate) const INVNTT_SCALE: i64 = 41978;
 /// Plantard constant for scaling a table entry by `−f`.
 const NEG_F_PLANTARD: u64 = reduce::plantard_constant(-INVNTT_SCALE);
 
-/// `ρ ‖ t1`, 1312 bytes.
+/// `ρ ‖ t1`, 1,312 bytes. On SBPF, use [`Self::ref_from_bytes`] to avoid
+/// putting owned copies (`from_bytes`, `try_from`, `clone`) on the 4 KiB stack frame.
+///
 /// `TURBO` selects SHAKE (`false`, the default) or TurboSHAKE (`true`).
 /// The protocol must bind the variant to the key because the encoding omits it.
 ///
@@ -35,7 +37,9 @@ pub struct VerifyingKey<const TURBO: bool = false> {
     t1: [[u8; POLYT1_PACKEDBYTES]; K],
 }
 
-/// `c̃ ‖ z ‖ h`, 2420 bytes.
+/// `c̃ ‖ z ‖ h`, 2,420 bytes. On SBPF, use [`Self::ref_from_bytes`].
+/// Owned copies (`from_bytes`, `try_from`, `clone`) can overflow a 4 KiB
+/// stack frame, especially when returning a signature from a helper.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[repr(C)]
 pub struct Signature {
@@ -406,7 +410,7 @@ impl<const TURBO: bool> VerifyingKey<TURBO> {
     /// Encoded byte length.
     pub const BYTE_LEN: usize = PUBLIC_KEY_LEN;
 
-    /// Copy a fixed-size encoding.
+    /// Copy a fixed-size encoding. Prefer [`Self::ref_from_bytes`] on SBPF.
     /// Check [account initialization](VerifyingKey#account-initialization) before use.
     #[allow(unsafe_code)]
     pub const fn from_bytes(bytes: &[u8; PUBLIC_KEY_LEN]) -> Self {
@@ -435,15 +439,21 @@ impl<const TURBO: bool> VerifyingKey<TURBO> {
 
 impl<const TURBO: bool> TryFrom<&[u8]> for VerifyingKey<TURBO> {
     type Error = Error;
+
+    /// Copy the encoding. Prefer [`Self::ref_from_bytes`] on SBPF.
     fn try_from(bytes: &[u8]) -> Result<Self, Error> {
-        Self::ref_from_bytes(bytes).cloned()
+        let bytes = bytes.try_into().map_err(|_| Error::InvalidLength)?;
+        Ok(Self::from_bytes(bytes))
     }
 }
 
 impl TryFrom<&[u8]> for Signature {
     type Error = Error;
+
+    /// Copy the encoding. Prefer [`Self::ref_from_bytes`] on SBPF.
     fn try_from(bytes: &[u8]) -> Result<Self, Error> {
-        Self::ref_from_bytes(bytes).cloned()
+        let bytes = bytes.try_into().map_err(|_| Error::InvalidLength)?;
+        Ok(Self::from_bytes(bytes))
     }
 }
 
@@ -451,7 +461,7 @@ impl Signature {
     /// Encoded byte length.
     pub const BYTE_LEN: usize = SIGNATURE_LEN;
 
-    /// Copy a fixed-size encoding. This does not authenticate the signature.
+    /// Copy a fixed-size encoding. Prefer [`Self::ref_from_bytes`] on SBPF.
     #[allow(unsafe_code)]
     pub const fn from_bytes(bytes: &[u8; SIGNATURE_LEN]) -> Self {
         // SAFETY: the same size, and every byte pattern is a signature encoding.

@@ -525,6 +525,15 @@ fn verify_prepared() {
     let _ = black_box(out);
 }
 
+/// Keep the inline owned conversion within the frame limit in this build.
+#[svm_test]
+fn verify_owned_signature() {
+    let signature = Signature::try_from(black_box(SIGNATURE.as_slice())).unwrap();
+    black_box(&KEY)
+        .verify_with_context(black_box(&MESSAGE), black_box(&CONTEXT), &signature)
+        .unwrap();
+}
+
 /// Rejection at the final commitment check costs the whole verification.
 #[svm_test(error = ProgramError::Custom(1))]
 fn reject_tampered_message() -> u64 {
