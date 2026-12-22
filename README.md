@@ -95,10 +95,13 @@ Measured on SBPF v3; [benchmarks](https://github.com/blueshift-gg/solana-ml-dsa/
 
 ## Tests
 
+The library supports Rust 1.88. The test suite needs a newer compiler for
+its Solana dependencies. Use current stable Rust, as CI does.
+
 ```sh
-cargo test --release --lib --test acvp --test oracle --test campaign --test sdk --test turbo
-cargo test --doc
-cargo test --test sbpf -- --nocapture --test-threads=1
+cargo +stable test --release --lib --test acvp --test oracle --test campaign --test sdk --test turbo --test wycheproof
+cargo +stable test --doc
+cargo +stable test --test sbpf -- --nocapture --test-threads=1
 ```
 
 SBPF tests use `cargo-build-sbf 4.2.0`. Not independently audited.
