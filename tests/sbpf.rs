@@ -1,6 +1,6 @@
 //! SBPF CU measurement under Mollusk via `svm-unit-test`; needs
-//! `cargo build-sbf`. The fixture is one valid ACVP case, embedded so the
-//! generated program is self-contained.
+//! `cargo build-sbf`. The embedded SHAKE fixture comes from `fips204` with
+//! a fixed seed so the generated program is self-contained.
 //!
 //! ```sh
 //! cargo test --test sbpf -- --nocapture --test-threads=1
@@ -538,7 +538,7 @@ fn reject_tampered_message() -> u64 {
     black_box(out).is_err() as u64
 }
 
-/// Rejection at the norm check happens before any hashing.
+/// The norm check runs after computing `μ`. Rejection skips the challenge and commitment hashes.
 #[svm_test(error = ProgramError::Custom(1))]
 fn reject_out_of_norm_z() -> u64 {
     let mut signature = SIGNATURE;

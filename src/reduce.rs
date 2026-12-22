@@ -9,7 +9,7 @@
 
 use crate::params::{Q, QINV};
 
-/// For `a ≤ 2^31 − 2^22 − 1`, `r ≡ a (mod Q)` with `|r| ≤ 6283008`.
+/// For `|a| ≤ 2^31 − 2^22 − 1`, `r ≡ a (mod Q)` with `|r| ≤ 6283008`.
 #[inline(always)]
 pub const fn reduce32(a: i64) -> i64 {
     let t = a.wrapping_add(1 << 22) >> 23;

@@ -115,7 +115,7 @@ key and 1,331,459 CU with a compact key.
 |---|---:|---:|
 | Prepare a key | 1,086,923 | 664,553 |
 | Prepare one matrix polynomial | 57,404 | 33,990 |
-| Prepare one `t1` polynomial | 16,971 | 16,970 |
+| Prepare one `t1` polynomial | 16,971 | Unmeasured |
 | Verify with a prepared key | 261,276 | 219,137 |
 | Verify with a compact key | 1,328,310 | 863,869 |
 

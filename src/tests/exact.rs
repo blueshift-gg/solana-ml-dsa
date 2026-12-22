@@ -316,7 +316,7 @@ fn hint_bitmap_matches_the_encoding() {
     }
 }
 
-/// The heavy run: run with `cargo test --release --test exact -- --ignored`.
+/// Run with `cargo +stable test --release --lib exact_oracle_campaign -- --ignored`.
 #[test]
 #[ignore]
 fn exact_oracle_campaign() {
