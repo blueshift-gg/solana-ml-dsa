@@ -63,19 +63,21 @@ fn prepare(key: &[u8], storage: &mut [u8]) -> Result<(), Error> {
 Storage must be `PreparedVerifyingKey::<false>::BYTE_LEN` bytes and four-byte aligned.
 Each polynomial stores 256 little-endian `u32` coefficients on every target.
 
-When importing an existing cache, call
-`PreparedVerifyingKey::ref_from_bytes_checked(storage, &key)?` once at registration.
-It checks the cached hash and all 20 polynomials against the expected public
-key, variant and current layout. This costs about as much as preparing the
-key (1,087,617 CU for SHAKE on SBPF v3). Skip this check when the program
-writes the cache itself with `prepare_into`.
+**Bind the compact public key and variant to the account before accepting a
+prepared key.** Even a complete cache with every coefficient in range can
+accept another signer's signature. If the registrant supplies the cache,
+verification against that cache alone cannot establish who signed the message.
 
-Keep the completed cache in program-controlled storage and bind its account
-to the original public key, variant and layout version. Use `ref_from_bytes`
-for later verification only while that binding and the bytes remain intact.
-It checks length and alignment only. Different words can represent the same
-residue modulo `Q`, and `public_key_hash()` just reads the stored hash.
-Use the original public key and variant to identify the signer.
+Prefer `prepare_into` or `prepare_poly_into` using the account's compact key.
+For an imported cache, call `PreparedVerifyingKey::ref_from_bytes_checked(storage, &key)?`
+once at registration. It recomputes the hash and all 20 polynomials for the
+expected key, variant and layout (1,087,617 CU for SHAKE on SBPF v3).
+
+Keep the completed cache in program-controlled storage. Use `ref_from_bytes`
+for later verification only while the bytes and their binding to the key,
+variant and layout version remain intact. It checks length and alignment only.
+The host decoder `from_bytes` checks coefficient ranges, and `public_key_hash()`
+reads the stored hash. Neither checks which public key produced the cache.
 
 The prepared key is 20 polynomials of 1,024 bytes, one after another, then the
 64-byte public-key hash at `PUBLIC_KEY_HASH_OFFSET`. Row `i` of the matrix is

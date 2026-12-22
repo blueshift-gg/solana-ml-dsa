@@ -59,13 +59,11 @@ const _: () = assert!(size_of::<Signature>() == SIGNATURE_LEN && align_of::<Sign
 /// Â_i3, t̂1_i)` for each row `i`, then `tr`; so the key can be built, and
 /// copied, a polynomial at a time ([`VerifyingKey::prepare_poly_into`]).
 ///
-/// A key built that way is a key only once all 20 polynomials and `tr` are
-/// written, and the caller must keep it from verifying anything until then.
-/// Unwritten polynomials read as zero, and with every `t̂1` zero the
-/// signature with `z = 0` and no hints verifies for any message: `w` is
-/// zero, so `c̃` depends on the message alone. The same holds for any
-/// polynomial the caller lets someone else choose: bind every written byte
-/// to the public key it was prepared from.
+/// Only verify after writing all 20 polynomials and `tr` from the same
+/// compact key and variant. An incomplete cache can accept invalid signatures.
+/// Even a complete cache supplied by a registrant can accept another signer's
+/// signature. Check imported bytes with [`Self::ref_from_bytes_checked`] against
+/// the compact key bound to the account before using them for authorization.
 #[repr(C)]
 pub struct PreparedVerifyingKey<const TURBO: bool = false> {
     /// `−f · (Â_i0, Â_i1, Â_i2, Â_i3, NTT(t1_i · 2^d))`, standard
@@ -104,8 +102,10 @@ impl PreparedPoly {
 const PREPARED_KEY_LEN: usize = size_of::<PreparedVerifyingKey>();
 
 impl<const TURBO: bool> PreparedVerifyingKey<TURBO> {
-    /// Decode an owned cache on a host, checking its coefficient representation.
-    /// This does not authenticate its derivation from a public key.
+    /// Decode an owned cache on a host, checking that every coefficient is below `Q`.
+    /// A cache can pass this check and accept another signer's signature.
+    /// For untrusted input, use [`Self::ref_from_bytes_checked`] with the expected
+    /// compact key, or prepare the cache directly from that key.
     #[cfg(not(target_os = "solana"))]
     pub fn from_bytes(bytes: &[u8; PREPARED_KEY_LEN]) -> Result<Self, Error> {
         let mut out = Self::ZERO;
@@ -143,9 +143,11 @@ impl<const TURBO: bool> PreparedVerifyingKey<TURBO> {
     /// Borrows a prepared key from account data. Returns an error if the length is
     /// not [`BYTE_LEN`](Self::BYTE_LEN) or the start is not 4-byte aligned.
     ///
-    /// Different words can represent the same residue modulo `Q`. Use this
-    /// only for unchanged, program-controlled bytes from [`VerifyingKey::prepare_into`]
-    /// or [`Self::ref_from_bytes_checked`] with the same key and `TURBO` choice.
+    /// This checks only length and alignment. Different words can represent
+    /// the same residue modulo `Q`. A caller-supplied cache can accept another
+    /// signer's signature. Only borrow unchanged bytes the program prepared
+    /// or checked with [`Self::ref_from_bytes_checked`] for the account's
+    /// compact key and `TURBO` choice.
     #[allow(unsafe_code)]
     pub fn ref_from_bytes(bytes: &[u8]) -> Result<&PreparedVerifyingKey<TURBO>, Error> {
         if bytes.len() != Self::BYTE_LEN {
