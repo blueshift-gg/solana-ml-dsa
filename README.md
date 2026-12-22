@@ -27,14 +27,20 @@ fn verify(key: &[u8], signature: &[u8], message: &[u8]) -> Result<(), Error> {
 ```
 
 Use `verify_with_context` when signing with a nonempty FIPS 204 context.
-For JavaScript signing, use Noble's [`ml_dsa44`](https://github.com/paulmillr/noble-post-quantum).
+For standard ML-DSA-44 in JavaScript, install
+[`@noble/post-quantum`](https://github.com/paulmillr/noble-post-quantum) directly.
+
+```ts
+import { ml_dsa44 } from '@noble/post-quantum/ml-dsa.js';
+```
 
 `VerifyingKey::<false>` uses SHAKE128/256. Select `VerifyingKey::<true>` for
 TurboSHAKE128/256 with domain `0x1f`; preparation carries that choice into
 `PreparedVerifyingKey<true>`. This variant requires matching key generation and
 signing and is not FIPS 204 or compatible with Noble's unmodified `ml_dsa44`.
-The [TypeScript package](https://github.com/blueshift-gg/solana-ml-dsa/tree/main/packages/ml-dsa) provides matching key generation and signing
-through `@blueshift-gg/solana-ml-dsa/turboshake`, using Noble's API.
+For this variant only, install
+[`@blueshift-gg/solana-ml-dsa`](https://github.com/blueshift-gg/solana-ml-dsa/tree/main/packages/ml-dsa)
+and import the matching signer from `@blueshift-gg/solana-ml-dsa/turboshake`.
 
 ### Prepared keys
 

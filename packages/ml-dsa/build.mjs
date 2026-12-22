@@ -1,5 +1,10 @@
+import { rmSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 import { build } from 'esbuild';
+
+process.chdir(import.meta.dirname);
+const clean = () => rmSync('dist', { recursive: true, force: true });
+clean();
 
 const { metafile } = await build({
   metafile: true,
@@ -22,4 +27,7 @@ const { metafile } = await build({
   external: ['@noble/hashes/*'],
 });
 
-if (!metafile.inputs['src/sha3.ts']) throw new Error('Noble bypassed the TurboSHAKE adapter');
+if (!metafile.inputs['src/sha3.ts']) {
+  clean();
+  throw new Error('Noble bypassed the TurboSHAKE adapter');
+}

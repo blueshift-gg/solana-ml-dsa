@@ -24,11 +24,11 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json && node build.mjs",
+    "build": "node build.mjs && tsc -p tsconfig.json",
     "prepack": "npm run build"
   },
   "engines": { "node": ">=20.19.0" },
-  "publishConfig": { "access": "public" },
+  "publishConfig": { "access": "public", "provenance": true },
   "dependencies": {
     "@noble/hashes": "2.5.1",
     "@noble/post-quantum": "0.8.1"
