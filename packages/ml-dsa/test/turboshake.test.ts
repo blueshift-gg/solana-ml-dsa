@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { ml_dsa44 } from '@blueshift-gg/solana-ml-dsa/turboshake';
+import { sha512 } from '@noble/hashes/sha2.js';
 import { ml_dsa44 as standard } from '@noble/post-quantum/ml-dsa.js';
 
 const seed = new Uint8Array(32).fill(42);
@@ -34,4 +35,32 @@ test('Noble signing options and rejection behavior', () => {
   }
   expect(() => ml_dsa44.sign(message, secretKey, { context: new Uint8Array(256) })).toThrow();
   expect(() => ml_dsa44.sign(message, new Uint8Array(32))).toThrow();
+});
+
+test('non-enumerable context and signing options survive normalization', () => {
+  const { secretKey, publicKey } = ml_dsa44.keygen(seed);
+  const signing = Object.defineProperties({}, {
+    context: { value: context },
+    extraEntropy: { value: false },
+  });
+  const verifying = Object.defineProperty({}, 'context', { get: () => context });
+
+  for (const signer of [ml_dsa44, ml_dsa44.prehash(sha512)]) {
+    const expected = signer.sign(message, secretKey, { context, extraEntropy: false });
+    expect(signer.sign(message, secretKey, signing)).toEqual(expected);
+    expect(signer.verify(expected, message, publicKey, verifying)).toBe(true);
+    const empty = signer.sign(message, secretKey);
+    expect(signer.verify(empty, message, publicKey, verifying)).toBe(false);
+  }
+});
+
+test('internal calls honor non-enumerable externalMu', () => {
+  const { secretKey, publicKey } = ml_dsa44.keygen(seed);
+  const mu = new Uint8Array(64).fill(7);
+  const opts = Object.defineProperty({}, 'externalMu', { value: true });
+  const { internal } = ml_dsa44;
+  const signature = internal.sign(mu, secretKey, opts);
+  expect(internal.verify(signature, mu, publicKey, { externalMu: true })).toBe(true);
+  expect(internal.verify(signature, mu, publicKey, opts)).toBe(true);
+  expect(internal.verify(signature, mu, publicKey)).toBe(false);
 });

@@ -24,9 +24,8 @@
   "engines": { "node": ">=20.19.0" },
   "publishConfig": { "access": "public" },
   "dependencies": {
-    "@noble/curves": "2.4.0",
-    "@noble/hashes": "2.4.0",
-    "@noble/post-quantum": "0.7.1"
+    "@noble/hashes": "2.5.1",
+    "@noble/post-quantum": "0.8.1"
   },
   "devDependencies": {
     "esbuild": "0.28.2"
