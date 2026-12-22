@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { ml_dsa44_turboshake as turbo44 } from '@blueshift-gg/solana-ml-dsa/turboshake';
 import { sha512 } from '@noble/hashes/sha2.js';
 import { ml_dsa44 as standard } from '@noble/post-quantum/ml-dsa.js';
-import { withVerifyCleanup } from '../src/verify.js';
+import { wrapNoble } from '../src/noble.js';
 
 const seed = new Uint8Array(32).fill(42);
 const message = new Uint8Array(32).fill(7);
@@ -66,12 +66,38 @@ test('internal calls honor non-enumerable externalMu', () => {
   expect(internal.verify(signature, mu, publicKey)).toBe(false);
 });
 
+test('internal signing snapshots external mu and clears only the copy', () => {
+  const { secretKey } = standard.keygen(seed);
+  const mu = new Uint8Array(new SharedArrayBuffer(64)).fill(7);
+  const expected = standard.internal.sign(mu, secretKey, { externalMu: true, extraEntropy: false });
+  let snapshot: Uint8Array | undefined;
+  const observed = wrapNoble({
+    ...standard,
+    internal: {
+      ...standard.internal,
+      sign(input, key, opts) {
+        snapshot = input;
+        expect(input.buffer).toBeInstanceOf(ArrayBuffer);
+        return standard.internal.sign(input, key, opts);
+      },
+    },
+  });
+  let reads = 0;
+  const opts = Object.defineProperty({ extraEntropy: false as const }, 'externalMu', {
+    get() { reads++; return true; },
+  });
+  expect(observed.internal.sign(mu, secretKey, opts)).toEqual(expected);
+  expect(reads).toBe(1);
+  expect(snapshot).toEqual(new Uint8Array(64));
+  expect(mu.every(byte => byte === 7)).toBe(true);
+});
+
 test('all verification paths pass Noble an owned public key', () => {
   expect.assertions(9);
   const { publicKey, secretKey } = standard.keygen(seed);
   const shared = new Uint8Array(new SharedArrayBuffer(publicKey.length));
   shared.set(publicKey);
-  const observed = withVerifyCleanup({
+  const observed = wrapNoble({
     ...standard,
     internal: {
       ...standard.internal,
@@ -90,7 +116,7 @@ test('all verification paths pass Noble an owned public key', () => {
 test('verification clears only its formatted copy on success, rejection and throw', () => {
   // Retain the actual frames passed to Noble instead of relying on allocator reuse.
   const frames: Uint8Array[] = [];
-  const observed = withVerifyCleanup({
+  const observed = wrapNoble({
     ...turbo44,
     internal: {
       ...turbo44.internal,
