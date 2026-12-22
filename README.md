@@ -104,9 +104,12 @@ from those bytes.
 ## Compute units
 
 The [SBPF v3 benchmarks](https://github.com/blueshift-gg/solana-ml-dsa/blob/main/tests/sbpf.rs)
-below use the default release profile with overflow checks off. Programs can
-keep overflow checks enabled. With checks on, standard ML-DSA-44 verification
-used 262,393 CU with a prepared key and 1,331,459 CU with a compact key.
+use a 32-byte message and a 13-byte context for verification. The test programs
+use `opt-level = 3`, `lto = "fat"`, `codegen-units = 1` and overflow checks off.
+Set these optimization options in your own workspace to reproduce the build.
+[Cargo reads profiles from the workspace root](https://doc.rust-lang.org/cargo/reference/profiles.html).
+With overflow checks on, SHAKE verification used 262,393 CU with a prepared
+key and 1,331,459 CU with a compact key.
 
 | Operation | SHAKE CU | TurboSHAKE CU |
 |---|---:|---:|
@@ -115,6 +118,13 @@ used 262,393 CU with a prepared key and 1,331,459 CU with a compact key.
 | Prepare one `t1` polynomial | 16,971 | 16,970 |
 | Verify with a prepared key | 261,276 | 219,137 |
 | Verify with a compact key | 1,328,310 | 863,869 |
+
+Compact SHAKE verification in the table leaves just 71,690 CU under the
+[1,400,000 CU transaction limit](https://solana.com/docs/core/fees).
+Longer messages and contexts cost more to hash. Benchmark your whole
+transaction with the largest inputs you accept. Prefer a prepared key for
+long messages or substantial program logic. Only verify a fixed-size digest
+if the protocol specifies that the signer signs that digest.
 
 ## Tests
 

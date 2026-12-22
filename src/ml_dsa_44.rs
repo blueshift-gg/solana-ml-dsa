@@ -278,9 +278,7 @@ impl<const TURBO: bool> Key<TURBO> for PreparedVerifyingKey<TURBO> {
 /// The public key itself, with no prepared key: `ExpandA` runs during
 /// verification, one matrix polynomial at a time, so no frame holds more
 /// than one polynomial. About 1.3M CU on SBPF, of which the standard's 90
-/// Keccak permutations (`ExpandA` and `tr`) are 890K. Sending both the key
-/// and signature requires a V1 transaction; the caller must also budget for
-/// its accounts and message.
+/// Keccak permutations (`ExpandA` and `tr`) are 890K.
 impl<const TURBO: bool> Key<TURBO> for VerifyingKey<TURBO> {
     fn row(&self, w: &mut Poly, i: usize, z: [&Poly; L], c_hat: &Poly) {
         for (j, zj) in z.iter().enumerate() {
@@ -316,7 +314,9 @@ impl<const TURBO: bool> VerifyingKey<TURBO> {
     }
 
     /// Verify a message with the algorithm's native context (at most 255 bytes).
-    /// Expands the compact key during verification; use preparation for repeated checks.
+    /// Compact SHAKE verification used 1.33M CU on SBPF v3 for a 32-byte message
+    /// and 13-byte context. Budget for your full transaction and maximum message
+    /// length, or use a [prepared key](PreparedVerifyingKey) to avoid expanding the matrix.
     pub fn verify_with_context(
         &self,
         message: &[u8],
