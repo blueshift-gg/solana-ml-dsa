@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
-import { ml_dsa44 } from '@blueshift-gg/solana-ml-dsa/turboshake';
+import { ml_dsa44_turboshake as turbo44 } from '@blueshift-gg/solana-ml-dsa/turboshake';
 import { sha512 } from '@noble/hashes/sha2.js';
 import { ml_dsa44 as standard } from '@noble/post-quantum/ml-dsa.js';
 import { withVerifyCleanup } from '../src/verify.js';
@@ -10,43 +10,43 @@ const message = new Uint8Array(32).fill(7);
 const context = new TextEncoder().encode('solana-ml-dsa');
 
 test('matches the TurboSHAKE fixtures verified by Rust and SBPF', () => {
-  const { publicKey, secretKey } = ml_dsa44.keygen(seed);
-  const signature = ml_dsa44.sign(message, secretKey, { context, extraEntropy: false });
+  const { publicKey, secretKey } = turbo44.keygen(seed);
+  const signature = turbo44.sign(message, secretKey, { context, extraEntropy: false });
   expect(publicKey).toEqual(new Uint8Array(readFileSync(new URL('../../../tests/fixtures/turbo.pk', import.meta.url))));
   expect(signature).toEqual(new Uint8Array(readFileSync(new URL('../../../tests/fixtures/turbo.sig', import.meta.url))));
-  expect(ml_dsa44.getPublicKey(secretKey)).toEqual(publicKey);
-  expect(ml_dsa44.verify(signature, message, publicKey, { context })).toBe(true);
+  expect(turbo44.getPublicKey(secretKey)).toEqual(publicKey);
+  expect(turbo44.verify(signature, message, publicKey, { context })).toBe(true);
   expect(standard.verify(signature, message, publicKey, { context })).toBe(false);
-  expect(ml_dsa44.verify(signature, message, publicKey)).toBe(false);
+  expect(turbo44.verify(signature, message, publicKey)).toBe(false);
 
   const original = standard.keygen(seed);
   const originalSignature = standard.sign(message, original.secretKey, { context, extraEntropy: false });
   expect(standard.verify(originalSignature, message, original.publicKey, { context })).toBe(true);
-  expect(ml_dsa44.verify(originalSignature, message, original.publicKey, { context })).toBe(false);
+  expect(turbo44.verify(originalSignature, message, original.publicKey, { context })).toBe(false);
 });
 
 test('Noble signing options and rejection behavior', () => {
-  const { secretKey, publicKey } = ml_dsa44.keygen();
+  const { secretKey, publicKey } = turbo44.keygen();
   for (const ctx of [new Uint8Array(), context, new Uint8Array(255).fill(1)]) {
-    const sig = ml_dsa44.sign(message, secretKey, { context: ctx });
-    expect(ml_dsa44.verify(sig, message, publicKey, { context: ctx })).toBe(true);
-    expect(ml_dsa44.verify(sig, new Uint8Array(32), publicKey, { context: ctx })).toBe(false);
+    const sig = turbo44.sign(message, secretKey, { context: ctx });
+    expect(turbo44.verify(sig, message, publicKey, { context: ctx })).toBe(true);
+    expect(turbo44.verify(sig, new Uint8Array(32), publicKey, { context: ctx })).toBe(false);
     sig[0]! ^= 1;
-    expect(ml_dsa44.verify(sig, message, publicKey, { context: ctx })).toBe(false);
+    expect(turbo44.verify(sig, message, publicKey, { context: ctx })).toBe(false);
   }
-  expect(() => ml_dsa44.sign(message, secretKey, { context: new Uint8Array(256) })).toThrow();
-  expect(() => ml_dsa44.sign(message, new Uint8Array(32))).toThrow();
+  expect(() => turbo44.sign(message, secretKey, { context: new Uint8Array(256) })).toThrow();
+  expect(() => turbo44.sign(message, new Uint8Array(32))).toThrow();
 });
 
 test('non-enumerable context and signing options survive normalization', () => {
-  const { secretKey, publicKey } = ml_dsa44.keygen(seed);
+  const { secretKey, publicKey } = turbo44.keygen(seed);
   const signing = Object.defineProperties({}, {
     context: { value: context },
     extraEntropy: { value: false },
   });
   const verifying = Object.defineProperty({}, 'context', { get: () => context });
 
-  for (const signer of [ml_dsa44, ml_dsa44.prehash(sha512)]) {
+  for (const signer of [turbo44, turbo44.prehash(sha512)]) {
     const expected = signer.sign(message, secretKey, { context, extraEntropy: false });
     expect(signer.sign(message, secretKey, signing)).toEqual(expected);
     expect(signer.verify(expected, message, publicKey, verifying)).toBe(true);
@@ -56,10 +56,10 @@ test('non-enumerable context and signing options survive normalization', () => {
 });
 
 test('internal calls honor non-enumerable externalMu', () => {
-  const { secretKey, publicKey } = ml_dsa44.keygen(seed);
+  const { secretKey, publicKey } = turbo44.keygen(seed);
   const mu = new Uint8Array(64).fill(7);
   const opts = Object.defineProperty({}, 'externalMu', { value: true });
-  const { internal } = ml_dsa44;
+  const { internal } = turbo44;
   const signature = internal.sign(mu, secretKey, opts);
   expect(internal.verify(signature, mu, publicKey, { externalMu: true })).toBe(true);
   expect(internal.verify(signature, mu, publicKey, opts)).toBe(true);
@@ -70,12 +70,12 @@ test('verification clears only its formatted copy on success, rejection and thro
   // Retain the actual frames passed to Noble instead of relying on allocator reuse.
   const frames: Uint8Array[] = [];
   const observed = withVerifyCleanup({
-    ...ml_dsa44,
+    ...turbo44,
     internal: {
-      ...ml_dsa44.internal,
+      ...turbo44.internal,
       verify(sig, frame, pk, opts) {
         frames.push(frame);
-        return ml_dsa44.internal.verify(sig, frame, pk, opts);
+        return turbo44.internal.verify(sig, frame, pk, opts);
       },
     },
   });

@@ -2,4 +2,4 @@
 import * as noble from '@noble/post-quantum/ml-dsa.js';
 import { withVerifyCleanup } from './verify.js';
 
-export const ml_dsa44 = withVerifyCleanup(noble.ml_dsa44);
+export const ml_dsa44_turboshake = withVerifyCleanup(noble.ml_dsa44);

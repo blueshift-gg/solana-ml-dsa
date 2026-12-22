@@ -40,7 +40,11 @@ TurboSHAKE128/256 with domain `0x1f`; preparation carries that choice into
 signing and is not FIPS 204 or compatible with Noble's unmodified `ml_dsa44`.
 For this variant only, install
 [`@blueshift-gg/solana-ml-dsa`](https://github.com/blueshift-gg/solana-ml-dsa/tree/main/packages/ml-dsa)
-and import the matching signer from `@blueshift-gg/solana-ml-dsa/turboshake`.
+and import the matching signer.
+
+```ts
+import { ml_dsa44_turboshake } from '@blueshift-gg/solana-ml-dsa/turboshake';
+```
 
 ### Prepared keys
 

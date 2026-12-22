@@ -23,7 +23,8 @@ import * as turbo from '@blueshift-gg/solana-ml-dsa/turboshake';
 
 const message = new Uint8Array(32).fill(7);
 const context = new TextEncoder().encode('solana-ml-dsa');
-const signer = turbo.ml_dsa44;
+assert(!('ml_dsa44' in turbo));
+const signer = turbo.ml_dsa44_turboshake;
 const { publicKey, secretKey } = signer.keygen(new Uint8Array(32).fill(42));
 const signature = signer.sign(message, secretKey, { context, extraEntropy: false });
 const base = `${process.argv[2]}/turbo`;

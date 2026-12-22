@@ -9,12 +9,12 @@ npm install @blueshift-gg/solana-ml-dsa
 ```
 
 ```ts
-import { ml_dsa44 } from '@blueshift-gg/solana-ml-dsa/turboshake';
+import { ml_dsa44_turboshake } from '@blueshift-gg/solana-ml-dsa/turboshake';
 
-const { secretKey, publicKey } = ml_dsa44.keygen();
+const { secretKey, publicKey } = ml_dsa44_turboshake.keygen();
 const message = new Uint8Array(32).fill(7);
-const signature = ml_dsa44.sign(message, secretKey);
-ml_dsa44.verify(signature, message, publicKey); // true
+const signature = ml_dsa44_turboshake.sign(message, secretKey);
+ml_dsa44_turboshake.verify(signature, message, publicKey); // true
 ```
 
 Same [Noble API](https://github.com/paulmillr/noble-post-quantum): byte arrays,
