@@ -10,6 +10,22 @@ env:
   RUSTFLAGS: -D warnings
 
 jobs:
+  audit:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo install --locked cargo-audit --version 0.22.1
+      # The SVM test harness requires crypto-bigint 0.5 and curve25519-dalek 4.
+      # Our tests use portable PQClean with contexts of at most 255 bytes.
+      - name: Reject new vulnerabilities and yanked versions
+        run: |
+          cargo audit --deny yanked \
+            --ignore RUSTSEC-2026-0387 --ignore RUSTSEC-2026-0620 \
+            --ignore RUSTSEC-2026-0586 --ignore RUSTSEC-2026-0657
+
   fmt:
     runs-on: ubuntu-latest
     steps:

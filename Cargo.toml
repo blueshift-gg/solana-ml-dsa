@@ -18,11 +18,12 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"
 solana-shake = "0.1.1"
 
 [dev-dependencies]
-fips204 = "0.4"
-pqcrypto-mldsa = "0.1"
+fips204 = "0.5.2"
+# Use PQClean's portable verifier on every host (RUSTSEC-2026-0586).
+pqcrypto-mldsa = { version = "0.1", default-features = false }
 pqcrypto-traits = "0.3"
 rand_core = "0.6"
-serde_json = "1"
+serde_json = "1.0.157"
 sha3 = "0.10"
 svm-unit-test = "0.1.10"
 
