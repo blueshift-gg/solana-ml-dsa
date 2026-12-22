@@ -508,6 +508,13 @@ static KEY: PreparedVerifyingKey = {
 };
 
 #[svm_test]
+fn check_imported_key() {
+    let key = VerifyingKey::<false>::ref_from_bytes(black_box(&PUBLIC_KEY)).unwrap();
+    let bytes = black_box(KEY.as_bytes());
+    black_box(PreparedVerifyingKey::ref_from_bytes_checked(bytes, key).unwrap());
+}
+
+#[svm_test]
 fn verify_prepared() {
     let out = black_box(&KEY).verify_with_context(
         black_box(&MESSAGE),

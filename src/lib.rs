@@ -24,7 +24,7 @@ pub enum Error {
     ContextTooLong = 1,
     /// An encoded value or output buffer has the wrong length.
     InvalidLength,
-    /// A prepared coefficient is not a canonical representative modulo Q.
+    /// The prepared encoding is noncanonical or differs from the expected key.
     InvalidEncoding,
     /// Prepared storage must be aligned to four bytes.
     InvalidAlignment,
@@ -39,7 +39,7 @@ impl core::fmt::Display for Error {
         f.write_str(match self {
             Self::ContextTooLong => "context exceeds 255 bytes",
             Self::InvalidLength => "invalid byte length",
-            Self::InvalidEncoding => "noncanonical prepared coefficient",
+            Self::InvalidEncoding => "invalid prepared key encoding",
             Self::InvalidAlignment => "prepared storage must be four-byte aligned",
             Self::InvalidIndex => "prepared polynomial index out of range",
             Self::InvalidSignature => "invalid signature",

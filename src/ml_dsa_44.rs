@@ -143,11 +143,9 @@ impl<const TURBO: bool> PreparedVerifyingKey<TURBO> {
     /// Borrows a prepared key from account data. Returns an error if the length is
     /// not [`BYTE_LEN`](Self::BYTE_LEN) or the start is not 4-byte aligned.
     ///
-    /// Any bytes of that shape are a key: a word at or above `Q` acts as its
-    /// residue and stays within the arithmetic's range. Which key they are is
-    /// the caller's to bind, as with a public key: the bytes
-    /// [`VerifyingKey::prepare_into`] wrote, with the same `TURBO` choice, in
-    /// an account only the caller's program writes.
+    /// Different words can represent the same residue modulo `Q`. Use this
+    /// only for unchanged, program-controlled bytes from [`VerifyingKey::prepare_into`]
+    /// or [`Self::ref_from_bytes_checked`] with the same key and `TURBO` choice.
     #[allow(unsafe_code)]
     pub fn ref_from_bytes(bytes: &[u8]) -> Result<&PreparedVerifyingKey<TURBO>, Error> {
         if bytes.len() != Self::BYTE_LEN {
@@ -159,6 +157,28 @@ impl<const TURBO: bool> PreparedVerifyingKey<TURBO> {
         // SAFETY: length and alignment checked; every bit pattern is a
         // valid `PreparedVerifyingKey` (only `u32` and `u8` fields, no padding).
         Ok(unsafe { &*(bytes.as_ptr() as *const Self) })
+    }
+
+    /// Borrow an imported cache only if every byte matches the preparation
+    /// of the expected public key with this `TURBO` choice and layout.
+    /// Returns [`Error::InvalidEncoding`] on mismatch. Use once at registration
+    /// since this recomputes all 20 polynomials, one at a time.
+    pub fn ref_from_bytes_checked<'a>(
+        bytes: &'a [u8],
+        key: &VerifyingKey<TURBO>,
+    ) -> Result<&'a Self, Error> {
+        let prepared = Self::ref_from_bytes(bytes)?;
+        if prepared.tr != key.public_key_hash() {
+            return Err(Error::InvalidEncoding);
+        }
+        let mut expected = PreparedPoly::ZERO;
+        for (i, stored) in prepared.rows.as_flattened().iter().enumerate() {
+            key.prepare_poly_into(i, &mut expected)?;
+            if stored.as_bytes() != expected.as_bytes() {
+                return Err(Error::InvalidEncoding);
+            }
+        }
+        Ok(prepared)
     }
 
     /// Mutable form of [`ref_from_bytes`](Self::ref_from_bytes), for
@@ -182,7 +202,8 @@ impl<const TURBO: bool> PreparedVerifyingKey<TURBO> {
         unsafe { &*(self as *const Self as *const [u8; PREPARED_KEY_LEN]) }
     }
 
-    /// Borrow the 64-byte public-key hash (`tr = H(pk, 64)` in FIPS 204).
+    /// Borrow the cached `tr = H(pk, 64)`. This reads the stored bytes without checking
+    /// that they correspond to the polynomials or the expected public key.
     pub fn public_key_hash(&self) -> &[u8; TRBYTES] {
         &self.tr
     }

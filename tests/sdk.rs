@@ -39,6 +39,46 @@ fn prepared_encoding_matches_shared_fixture() {
 }
 
 #[test]
+fn checked_borrow_requires_the_exact_preparation() {
+    type Prepared = PreparedVerifyingKey<false>;
+    let pk = key();
+    let prepared = pk.prepare();
+    let bytes = prepared.as_bytes();
+    let checked = Prepared::ref_from_bytes_checked(bytes, &pk).unwrap();
+    assert!(core::ptr::eq(checked, &prepared));
+
+    let turbo = VerifyingKey::<true>::from_bytes(pk.as_bytes());
+    assert_eq!(
+        PreparedVerifyingKey::<true>::ref_from_bytes_checked(bytes, &turbo).err(),
+        Some(Error::InvalidEncoding)
+    );
+
+    #[repr(align(4))]
+    struct Aligned([u8; Prepared::BYTE_LEN]);
+    let reject = |bytes: &Aligned| {
+        assert_eq!(
+            Prepared::ref_from_bytes_checked(&bytes.0, &pk).err(),
+            Some(Error::InvalidEncoding)
+        );
+    };
+    // Same residue, different encoding.
+    let mut changed = Aligned(*bytes);
+    let first = u32::from_le_bytes(bytes[..4].try_into().unwrap());
+    changed.0[..4].copy_from_slice(&(first + 8_380_417).to_le_bytes());
+    reject(&changed);
+
+    // Check the final polynomial and the cached hash independently.
+    for index in [
+        Prepared::PUBLIC_KEY_HASH_OFFSET - 4,
+        Prepared::PUBLIC_KEY_HASH_OFFSET,
+    ] {
+        let mut changed = Aligned(*bytes);
+        changed.0[index] ^= 1;
+        reject(&changed);
+    }
+}
+
+#[test]
 fn encoded_values_and_verification() {
     let (pk, sk) = ml_dsa_44::KG::keygen_from_seed(&[42; 32]);
     let key = VerifyingKey::<false>::from_bytes(&pk.into_bytes());

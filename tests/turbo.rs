@@ -47,7 +47,7 @@ fn noble_signature_verifies_through_every_key_path() {
     assert_eq!(prepared.verify_mu(&mu, &signature), Ok(()));
 
     let decoded = PreparedVerifyingKey::<true>::from_bytes(prepared.as_bytes()).unwrap();
-    let borrowed = PreparedVerifyingKey::<true>::ref_from_bytes(prepared.as_bytes()).unwrap();
+    let borrowed = PreparedVerifyingKey::ref_from_bytes_checked(prepared.as_bytes(), &key).unwrap();
     assert_eq!(decoded.as_bytes(), borrowed.as_bytes());
     assert_eq!(
         borrowed.verify_with_context(MESSAGE, CONTEXT, &signature),
