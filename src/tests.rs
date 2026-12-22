@@ -411,7 +411,7 @@ fn every_bound_the_arithmetic_relies_on_holds() {
 
 /// Plantard over its whole admitted input range, for the twiddle constant
 /// of largest magnitude and for the reduction constant. Slow; run with
-/// `cargo test --release -- --ignored`.
+/// `cargo +stable test --release --lib plantard_exhaustive_on_extreme_constants -- --ignored`.
 #[test]
 #[ignore]
 fn plantard_exhaustive_on_extreme_constants() {

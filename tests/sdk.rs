@@ -107,8 +107,12 @@ fn encoded_values_and_verification() {
 }
 
 #[test]
-#[ignore = "regenerates the shared prepared-key fixture"]
+#[ignore = "REGENERATE_FIXTURES=1 cargo +stable test --release --test sdk regenerate_prepared_fixture -- --ignored"]
 fn regenerate_prepared_fixture() {
+    if std::env::var("REGENERATE_FIXTURES").as_deref() != Ok("1") {
+        return;
+    }
+
     std::fs::write(
         "tests/fixtures/sdk-prepared.bin",
         key().prepare().as_bytes(),
