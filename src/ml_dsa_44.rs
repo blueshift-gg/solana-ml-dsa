@@ -21,7 +21,13 @@ const NEG_F_PLANTARD: u64 = reduce::plantard_constant(-INVNTT_SCALE);
 
 /// `ρ ‖ t1`, 1312 bytes.
 /// `TURBO` selects SHAKE (`false`, the default) or TurboSHAKE (`true`).
-/// The encoding does not identify the choice; the protocol must bind it to the key.
+/// The protocol must bind the variant to the key because the encoding omits it.
+///
+/// # Account initialization
+///
+/// Any 1,312 bytes decode. Placeholder keys, including buffers filled with
+/// `0x00` or `0xff`, can accept forged signatures. A nonzero check is insufficient.
+/// Use program-controlled state to confirm registration of a properly generated key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[repr(C)]
 pub struct VerifyingKey<const TURBO: bool = false> {
@@ -60,7 +66,8 @@ const _: () = assert!(size_of::<Signature>() == SIGNATURE_LEN && align_of::<Sign
 /// copied, a polynomial at a time ([`VerifyingKey::prepare_poly_into`]).
 ///
 /// Only verify after writing all 20 polynomials and `tr` from the same
-/// compact key and variant. An incomplete cache can accept invalid signatures.
+/// registered compact key and variant. Incomplete caches and buffers filled
+/// with any single byte can accept forged signatures.
 /// Even a complete cache supplied by a registrant can accept another signer's
 /// signature. Check imported bytes with [`Self::ref_from_bytes_checked`] against
 /// the compact key bound to the account before using them for authorization.
@@ -399,14 +406,16 @@ impl<const TURBO: bool> VerifyingKey<TURBO> {
     /// Encoded byte length.
     pub const BYTE_LEN: usize = PUBLIC_KEY_LEN;
 
-    /// Copy a fixed-size encoding. This does not authenticate the key.
+    /// Copy a fixed-size encoding.
+    /// Check [account initialization](VerifyingKey#account-initialization) before use.
     #[allow(unsafe_code)]
     pub const fn from_bytes(bytes: &[u8; PUBLIC_KEY_LEN]) -> Self {
         // SAFETY: the same size, and every byte pattern is a key encoding.
         unsafe { core::mem::transmute(*bytes) }
     }
 
-    /// Borrow encoded bytes without copying. Verification checks cryptographic validity.
+    /// Borrow a key after checking only its length.
+    /// Check [account initialization](VerifyingKey#account-initialization) before use.
     #[allow(unsafe_code)]
     pub fn ref_from_bytes(bytes: &[u8]) -> Result<&Self, Error> {
         let bytes: &[u8; PUBLIC_KEY_LEN] = bytes.try_into().map_err(|_| Error::InvalidLength)?;

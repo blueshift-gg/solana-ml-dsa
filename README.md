@@ -26,6 +26,9 @@ fn verify(key: &[u8], signature: &[u8], message: &[u8]) -> Result<(), Error> {
 }
 ```
 
+Before authorization, check that the program has registered the key for this
+account. Decoding the bytes alone cannot establish that.
+
 Use `verify_with_context` when signing with a nonempty FIPS 204 context.
 For standard ML-DSA-44 in JavaScript, install
 [`@noble/post-quantum`](https://github.com/paulmillr/noble-post-quantum) directly.
