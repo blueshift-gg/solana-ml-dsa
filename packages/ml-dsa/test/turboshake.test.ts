@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { ml_dsa44 } from '@blueshift-gg/solana-ml-dsa/turboshake';
 import { sha512 } from '@noble/hashes/sha2.js';
 import { ml_dsa44 as standard } from '@noble/post-quantum/ml-dsa.js';
+import { withVerifyCleanup } from '../src/verify.js';
 
 const seed = new Uint8Array(32).fill(42);
 const message = new Uint8Array(32).fill(7);
@@ -63,4 +64,33 @@ test('internal calls honor non-enumerable externalMu', () => {
   expect(internal.verify(signature, mu, publicKey, { externalMu: true })).toBe(true);
   expect(internal.verify(signature, mu, publicKey, opts)).toBe(true);
   expect(internal.verify(signature, mu, publicKey)).toBe(false);
+});
+
+test('verification clears only its formatted copy on success, rejection and throw', () => {
+  // Retain the actual frames passed to Noble instead of relying on allocator reuse.
+  const frames: Uint8Array[] = [];
+  const observed = withVerifyCleanup({
+    ...ml_dsa44,
+    internal: {
+      ...ml_dsa44.internal,
+      verify(sig, frame, pk, opts) {
+        frames.push(frame);
+        return ml_dsa44.internal.verify(sig, frame, pk, opts);
+      },
+    },
+  });
+  const { secretKey, publicKey } = observed.keygen(seed);
+  const msg = message.slice();
+  const opts = { context: context.slice() };
+  for (const signer of [observed, observed.prehash(sha512)]) {
+    const sig = signer.sign(msg, secretKey, opts);
+    expect(signer.verify(sig, msg, publicKey, opts)).toBe(true);
+    sig[0]! ^= 1;
+    expect(signer.verify(sig, msg, publicKey, opts)).toBe(false);
+    expect(() => signer.verify(sig.subarray(1), msg, publicKey, opts)).toThrow(RangeError);
+  }
+  expect(frames).toHaveLength(6);
+  for (const frame of frames) expect(frame).toEqual(new Uint8Array(frame.length));
+  expect(msg).toEqual(message);
+  expect(opts.context).toEqual(context);
 });
