@@ -27,9 +27,14 @@ const NEG_F_PLANTARD: u64 = reduce::plantard_constant(-INVNTT_SCALE);
 ///
 /// # Account initialization
 ///
-/// Any 1,312 bytes decode. Placeholder keys, including buffers filled with
-/// `0x00` or `0xff`, can accept forged signatures. A nonzero check is insufficient.
-/// Use program-controlled state to confirm registration of a properly generated key.
+/// Any 1,312 bytes decode, as FIPS 204 specifies, and some of them accept a
+/// signature that anyone can compute from the key and the message. These are
+/// the keys whose `t1` coefficients are all zero or close to either end of
+/// their range, 0 or 1023, including a never-written account and any buffer
+/// filled with `0x00` or `0xff`. Comparing the key with zero does not find the
+/// others. Verification accepts them, as the standard requires, so never take
+/// a key from account data the program has not initialized: use
+/// program-controlled state to confirm registration of a properly generated key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[repr(C)]
 pub struct VerifyingKey<const TURBO: bool = false> {

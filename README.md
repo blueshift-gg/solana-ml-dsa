@@ -27,7 +27,10 @@ fn verify(key: &[u8], signature: &[u8], message: &[u8]) -> Result<(), Error> {
 ```
 
 Before authorization, check that the program has registered the key for this
-account. Decoding the bytes alone cannot establish that.
+account. Decoding the bytes alone cannot establish that: a never-written
+account decodes as a key, and anyone can compute a signature it accepts. So
+does any key whose `t1` coefficients are all near either end of their range,
+which a comparison with zero does not find.
 
 Use `verify_with_context` when signing with a nonempty FIPS 204 context.
 For standard ML-DSA-44 in JavaScript, install
