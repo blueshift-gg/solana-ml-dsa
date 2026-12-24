@@ -6,15 +6,11 @@
 //! infinity-norm bound, wrong key and signature lengths and 256-byte
 //! contexts. Every case is checked on the compact key and the prepared key.
 
+mod common;
+
+use common::unhex;
 use serde_json::Value;
 use solana_ml_dsa::ml_dsa_44::{Signature, VerifyingKey};
-
-fn unhex(s: &str) -> Vec<u8> {
-    (0..s.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
-        .collect()
-}
 
 fn groups() -> Vec<Value> {
     serde_json::from_str(include_str!("fixtures/wycheproof_mldsa44_verify.json")).unwrap()

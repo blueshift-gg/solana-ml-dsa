@@ -5,28 +5,14 @@
 //! ACVP does not isolate: repeated indices, decreasing indices, a hint
 //! count above ω, nonzero padding, and an index count that goes backwards.
 
+mod common;
+
+use common::{HINT_LEN, HINT_OFFSET, OMEGA, Rng, hint_block, hint_lists};
 use fips204::ml_dsa_44;
 use fips204::traits::{SerDes, Signer, Verifier};
 use solana_ml_dsa::ml_dsa_44::{
     Error, PreparedVerifyingKey, SIGNATURE_LEN, Signature, VerifyingKey,
 };
-
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
-    }
-    fn bytes(&mut self, len: usize) -> Vec<u8> {
-        (0..len).map(|_| self.next() as u8).collect()
-    }
-}
 
 fn keypair() -> (VerifyingKey, ml_dsa_44::PrivateKey) {
     let (pk, sk) = ml_dsa_44::try_keygen().unwrap();
@@ -139,21 +125,6 @@ fn rejects_every_single_bit_flip_the_reference_rejects() {
     );
 }
 
-/// Builds a hint block with the given per-polynomial index lists, exactly
-/// as FIPS 204 Algorithm 20 packs a valid one, then lets the caller break it.
-fn hint_block(lists: &[Vec<u8>; 4]) -> [u8; 84] {
-    let mut h = [0u8; 84];
-    let mut k = 0;
-    for (i, list) in lists.iter().enumerate() {
-        for &idx in list {
-            h[k] = idx;
-            k += 1;
-        }
-        h[80 + i] = k as u8;
-    }
-    h
-}
-
 #[test]
 fn rejects_malformed_hint_encodings() {
     // Find a signature with at least two hints in polynomial 0 so the
@@ -166,28 +137,23 @@ fn rejects_malformed_hint_encodings() {
     let mut counts = [0u8; 4];
     loop {
         counts.copy_from_slice(&sig.as_bytes()[SIGNATURE_LEN - 4..]);
-        if counts[0] >= 2 && counts[3] < 80 {
+        if counts[0] >= 2 && (counts[3] as usize) < OMEGA {
             break;
         }
         sig = sign(&sk, ctx, msg);
     }
     assert_eq!(key.verify_with_context(msg, ctx, &sig), Ok(()));
-    let hints: [u8; 84] = sig.as_bytes()[SIGNATURE_LEN - 84..].try_into().unwrap();
-    let mut lists: [Vec<u8>; 4] = Default::default();
-    let mut k = 0usize;
-    for i in 0..4 {
-        lists[i] = hints[k..counts[i] as usize].to_vec();
-        k = counts[i] as usize;
-    }
+    let hints: [u8; HINT_LEN] = sig.as_bytes()[HINT_OFFSET..].try_into().unwrap();
+    let lists = hint_lists(sig.as_bytes());
     assert_eq!(
         hint_block(&lists),
         hints,
         "repacking a valid hint block is the identity"
     );
 
-    let with_hints = |h: [u8; 84]| {
+    let with_hints = |h: [u8; HINT_LEN]| {
         let mut bytes = *sig.as_bytes();
-        bytes[SIGNATURE_LEN - 84..].copy_from_slice(&h);
+        bytes[HINT_OFFSET..].copy_from_slice(&h);
         key.verify_with_context(msg, ctx, &Signature::from_bytes(&bytes))
     };
 
@@ -209,7 +175,7 @@ fn rejects_malformed_hint_encodings() {
     );
     // Count going backwards between polynomials.
     let mut h = hints;
-    h[81] = h[80].saturating_sub(1);
+    h[OMEGA + 1] = h[OMEGA].saturating_sub(1);
     assert_eq!(
         with_hints(h),
         Err(Error::InvalidSignature),
@@ -217,7 +183,7 @@ fn rejects_malformed_hint_encodings() {
     );
     // Count above ω.
     let mut h = hints;
-    h[83] = 81;
+    h[OMEGA + 3] = OMEGA as u8 + 1;
     assert_eq!(
         with_hints(h),
         Err(Error::InvalidSignature),

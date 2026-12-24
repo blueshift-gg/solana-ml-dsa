@@ -4,20 +4,23 @@
 //! That variant requires matching key generation and signing; it is not FIPS 204.
 
 pub use crate::Error;
+use crate::bytes;
+use crate::hints::ValidatedHints;
 use crate::params::{
-    BETA, CRHBYTES, CTILDEBYTES, GAMMA1, K, L, N, POLYT1_PACKEDBYTES, POLYVECH_PACKEDBYTES,
-    POLYW1_PACKEDBYTES, POLYZ_PACKEDBYTES, Q, SEEDBYTES, TRBYTES,
+    BETA, CTILDEBYTES, GAMMA1, K, L, MU_LEN, N, POLYT1_PACKEDBYTES, POLYVECH_PACKEDBYTES,
+    POLYW1_PACKEDBYTES, POLYZ_PACKEDBYTES, PURE_DOMAIN_TAG, Q, SEEDBYTES, SHAKE_DOMAIN, TRBYTES,
 };
 pub use crate::params::{CONTEXT_MAX_LEN, PUBLIC_KEY_LEN, SIGNATURE_LEN};
 use crate::poly::Poly;
-use crate::{codec, reduce};
+use crate::reduce::PlantardConst;
 use solana_shake::Shake;
 
-/// `f = 2^64 / 256 mod Q`, the reference's final inverse-NTT multiplier
-/// (`mont^2 / 256` in PQClean); the prepared tables carry `−f`.
-pub(crate) const INVNTT_SCALE: i64 = 41978;
-/// Plantard constant for scaling a table entry by `−f`.
-const NEG_F_PLANTARD: u64 = reduce::plantard_constant(-INVNTT_SCALE);
+/// `f = 2^56 mod Q`. Table entries carry `−f`, which cancels both the `1/256`
+/// that `invntt` skips and the `−2^-64` of the row's Plantard reduction:
+/// `−2^56 · (−2^-64) = 2^-8`.
+pub(crate) const INVNTT_SCALE: i64 = (1i64 << 56) % Q;
+/// The factor `−f`.
+const NEG_F: PlantardConst = PlantardConst::for_factor(-INVNTT_SCALE);
 
 /// `ρ ‖ t1`, 1,312 bytes. On SBPF, use [`Self::ref_from_bytes`] to avoid
 /// putting owned copies (`from_bytes`, `try_from`, `clone`) on the 4 KiB stack frame.
@@ -53,22 +56,15 @@ pub struct Signature {
     hints: [u8; POLYVECH_PACKEDBYTES],
 }
 
-// Byte arrays only, so the fields are the encoding: no padding, any address.
-// `TURBO` is in no field, so one check covers both key types.
-const _: () =
-    assert!(size_of::<VerifyingKey>() == PUBLIC_KEY_LEN && align_of::<VerifyingKey>() == 1);
-const _: () = assert!(size_of::<Signature>() == SIGNATURE_LEN && align_of::<Signature>() == 1);
-
 /// What verification needs from a public key, computed once: `Â =
 /// ExpandA(ρ)` and `NTT(t1 · 2^d)` scaled by `−f`, and `tr = H(pk, 64)`.
 /// 20,544 bytes, 4-byte aligned, no padding; an account holds these bytes.
 /// `TURBO` must match the key that produced the cache; the tags below check it.
 ///
-/// The scaling: the reference reduces each row product by Montgomery
-/// (`× 2^-32`) and ends its inverse transform with `× f · 2^-32`; this
-/// verifier reduces the row sum by Plantard (`× −2^-64`) and skips the
-/// final pass. `−f · (−2^-64) = 2^-32 · f · 2^-32`, and the transform is
-/// linear, so the row is the reference's `w` modulo Q.
+/// The scaling: this verifier reduces a row's sum by Plantard, which
+/// multiplies by `−2^-64`, and skips the inverse transform's final `× 1/256`.
+/// With `f = 2^56`, `−f · (−2^-64) = 1/256`, and the transform is linear, so
+/// the row is FIPS 204's `w` modulo Q.
 ///
 /// The 20 polynomials are stored one after another, row by row, `(Â_i0, …,
 /// Â_i3, t̂1_i)` for each row `i`, then `tr`; so the key can be built, and
@@ -117,11 +113,8 @@ impl PreparedPoly {
     }
 
     /// The polynomial as a prepared key stores it.
-    #[allow(unsafe_code)]
     pub const fn as_bytes(&self) -> &[u8; size_of::<PreparedPoly>()] {
-        // SAFETY: `repr(transparent)` over `[u32; N]`: that many initialized
-        // bytes, no padding, and a byte array has no alignment to meet.
-        unsafe { &*(self as *const Self as *const [u8; size_of::<PreparedPoly>()]) }
+        bytes::as_bytes(self)
     }
 }
 
@@ -154,6 +147,11 @@ impl<const TURBO: bool> PreparedVerifyingKey<TURBO> {
     /// A cache can pass this check and accept another signer's signature.
     /// For untrusted input, use [`Self::ref_from_bytes_checked`] with the expected
     /// compact key, or prepare the cache directly from that key.
+    ///
+    /// Untagged words at or above `Q` are rejected because preparation never
+    /// writes one. [`ref_from_bytes`](Self::ref_from_bytes) accepts them: the
+    /// arithmetic is sound for any `u32`, and the scan would cost every
+    /// on-chain verification.
     #[cfg(not(target_os = "solana"))]
     pub fn from_bytes(bytes: &[u8; PREPARED_KEY_LEN]) -> Result<Self, Error> {
         let mut out = Self::ZERO;
@@ -179,7 +177,8 @@ impl<const TURBO: bool> PreparedVerifyingKey<TURBO> {
     /// Byte length of the prepared form, excluding any caller-owned account header.
     pub const BYTE_LEN: usize = PREPARED_KEY_LEN;
 
-    /// The all-zero value to [`VerifyingKey::prepare_into`]. It verifies nothing.
+    /// All bytes zero: a buffer for [`VerifyingKey::prepare_into`] to write. It
+    /// verifies nothing.
     pub const ZERO: Self = Self {
         rows: [const { [PreparedPoly::ZERO; L + 1] }; K],
         tr: [0; TRBYTES],
@@ -198,17 +197,8 @@ impl<const TURBO: bool> PreparedVerifyingKey<TURBO> {
     /// signer's signature. Only borrow unchanged bytes the program prepared
     /// or checked with [`Self::ref_from_bytes_checked`] for the account's
     /// compact key and `TURBO` choice.
-    #[allow(unsafe_code)]
     pub fn ref_from_bytes(bytes: &[u8]) -> Result<&PreparedVerifyingKey<TURBO>, Error> {
-        if bytes.len() != Self::BYTE_LEN {
-            return Err(Error::InvalidLength);
-        }
-        if !(bytes.as_ptr() as usize).is_multiple_of(4) {
-            return Err(Error::InvalidAlignment);
-        }
-        // SAFETY: length and alignment checked; every bit pattern is a
-        // valid `PreparedVerifyingKey` (only `u32` and `u8` fields, no padding).
-        let key = unsafe { &*(bytes.as_ptr() as *const Self) };
+        let key: &Self = bytes::ref_from_bytes(bytes)?;
         key.check_tags()?;
         Ok(key)
     }
@@ -239,23 +229,13 @@ impl<const TURBO: bool> PreparedVerifyingKey<TURBO> {
     /// Mutable form of [`ref_from_bytes`](Self::ref_from_bytes), for
     /// [`VerifyingKey::prepare_into`] to write: the tags are not checked here,
     /// but verification checks them.
-    #[allow(unsafe_code)]
     pub fn mut_from_bytes(bytes: &mut [u8]) -> Result<&mut PreparedVerifyingKey<TURBO>, Error> {
-        if bytes.len() != Self::BYTE_LEN {
-            return Err(Error::InvalidLength);
-        }
-        if !(bytes.as_ptr() as usize).is_multiple_of(4) {
-            return Err(Error::InvalidAlignment);
-        }
-        // SAFETY: as in `ref_from_bytes`; the borrow is exclusive.
-        Ok(unsafe { &mut *(bytes.as_mut_ptr() as *mut Self) })
+        bytes::mut_from_bytes(bytes)
     }
 
     /// The prepared key as bytes, e.g. to write into an account.
-    #[allow(unsafe_code)]
     pub const fn as_bytes(&self) -> &[u8; PREPARED_KEY_LEN] {
-        // SAFETY: `repr(C)` with no padding; every byte is initialised.
-        unsafe { &*(self as *const Self as *const [u8; PREPARED_KEY_LEN]) }
+        bytes::as_bytes(self)
     }
 
     /// Borrow the cached `tr = H(pk, 64)`. This reads the stored bytes without checking
@@ -277,74 +257,109 @@ impl<const TURBO: bool> PreparedVerifyingKey<TURBO> {
         context: &[u8],
         signature: &Signature,
     ) -> Result<(), Error> {
-        if context.len() > CONTEXT_MAX_LEN {
-            return Err(Error::ContextTooLong);
-        }
-        let m_prime = [&[0, context.len() as u8], context, message];
-        self.verify_mu(&mu::<TURBO>(&self.tr, &m_prime), signature)
+        let mu = mu_with_context::<TURBO>(&self.tr, context, message)?;
+        self.verify_mu(&mu, signature)
     }
 
     /// Verify caller-formatted `M′` (FIPS 204 Algorithm 8).
     /// The caller supplies all domain-separation framing.
     pub fn verify_internal(&self, message: &[u8], signature: &Signature) -> Result<(), Error> {
-        self.verify_mu(&mu::<TURBO>(&self.tr, &[message]), signature)
+        self.verify_mu(
+            &shake256_hash::<TURBO, TRBYTES>(&self.tr, &[message]),
+            signature,
+        )
     }
 
     /// ExternalMu-ML-DSA verification; the caller correctly binds `μ` to the key and message.
-    pub fn verify_mu(&self, mu: &[u8; CRHBYTES], signature: &Signature) -> Result<(), Error> {
+    pub fn verify_mu(&self, mu: &[u8; MU_LEN], signature: &Signature) -> Result<(), Error> {
         // Every entry point ends here, including on keys that did not come
         // from `ref_from_bytes`.
         self.check_tags()?;
-        signature.verify_mu(self, mu)
+        verify_mu(self, mu, signature)
     }
 }
 
-/// `μ = H(tr ‖ M′, 64)`, with `M′` in parts: `0x00 ‖ |ctx| ‖ ctx ‖ msg` for
-/// FIPS 204 Algorithm 3, the caller's own for Algorithm 8.
-fn mu<const TURBO: bool>(tr: &[u8; TRBYTES], m_prime: &[&[u8]]) -> [u8; CRHBYTES] {
+/// `H(head ‖ rest, 64)`, the form of both `tr` and `μ`. `head` is apart from
+/// `rest` for its length: SBPF absorbs a fixed-size array for less than a
+/// slice.
+const fn shake256_hash<const TURBO: bool, const HEAD: usize>(
+    head: &[u8; HEAD],
+    rest: &[&[u8]],
+) -> [u8; 64] {
     let mut s = Shake::<256, TURBO>::new();
-    s.absorb(tr);
-    for part in m_prime {
-        s.absorb(part);
+    s.absorb(head);
+    let mut i = 0;
+    while i < rest.len() {
+        s.absorb(rest[i]);
+        i += 1;
     }
-    let mut s = s.finalize_with_domain::<0x1f>();
-    let mut mu = [0; CRHBYTES];
-    s.squeeze(&mut mu);
-    mu
+    squeeze(&mut s)
+}
+
+/// The first `LEN` output bytes of what `s` absorbed.
+const fn squeeze<const TURBO: bool, const LEN: usize>(s: &mut Shake<256, TURBO>) -> [u8; LEN] {
+    let mut out = [0; LEN];
+    s.finalize_with_domain::<SHAKE_DOMAIN>().squeeze(&mut out);
+    out
+}
+
+/// `μ = H(tr ‖ M′, 64)` with the `M′` of FIPS 204 Algorithm 3:
+/// `0x00 ‖ |ctx| ‖ ctx ‖ msg`.
+fn mu_with_context<const TURBO: bool>(
+    tr: &[u8; TRBYTES],
+    context: &[u8],
+    message: &[u8],
+) -> Result<[u8; MU_LEN], Error> {
+    if context.len() > CONTEXT_MAX_LEN {
+        return Err(Error::ContextTooLong);
+    }
+    let prefix = [PURE_DOMAIN_TAG, context.len() as u8];
+    Ok(shake256_hash::<TURBO, TRBYTES>(
+        tr,
+        &[&prefix, context, message],
+    ))
 }
 
 /// A key in either form: how it yields row `i` of `Â∘ẑ − ĉ∘t̂1`, scaled by
 /// `−f` and reduced once, the inverse transform's input.
 trait Key<const TURBO: bool> {
-    fn row(&self, w: &mut Poly, i: usize, z: [&Poly; L], c_hat: &Poly);
+    fn row(&self, w: &mut Poly, i: usize, z: &[&Poly; L], c_hat: &Poly);
 }
 
 impl<const TURBO: bool> Key<TURBO> for PreparedVerifyingKey<TURBO> {
-    fn row(&self, w: &mut Poly, i: usize, z: [&Poly; L], c_hat: &Poly) {
+    fn row(&self, w: &mut Poly, i: usize, z: &[&Poly; L], c_hat: &Poly) {
         w.row_lazy(&self.rows[i], z, c_hat);
     }
 }
 
 /// The public key itself, with no prepared key: `ExpandA` runs during
 /// verification, one matrix polynomial at a time, so no frame holds more
-/// than one polynomial. About 1.3M CU on SBPF, of which the standard's 90
-/// Keccak permutations (`ExpandA` and `tr`) are 890K.
+/// than one polynomial. With SHAKE, about 1.3M CU on SBPF, of which the
+/// standard's 90 Keccak permutations (`ExpandA` and `tr`) are 890K. Sending
+/// both the key and signature requires a V1 transaction; the caller must also
+/// budget for its accounts and message.
 impl<const TURBO: bool> Key<TURBO> for VerifyingKey<TURBO> {
-    fn row(&self, w: &mut Poly, i: usize, z: [&Poly; L], c_hat: &Poly) {
+    fn row(&self, w: &mut Poly, i: usize, z: &[&Poly; L], c_hat: &Poly) {
         for (j, zj) in z.iter().enumerate() {
-            matrix_term::<TURBO>(w, &self.rho, ((i << 8) + j) as u16, zj);
+            matrix_term::<TURBO>(w, &self.rho, i, j, zj);
         }
         t1_term(w, &self.t1[i], c_hat);
-        w.reduce_row(NEG_F_PLANTARD);
+        w.reduce_row(NEG_F);
     }
 }
 
-/// `w += ExpandA(ρ)_{nonce} ∘ z`, the matrix polynomial living only in this
+/// `w += ExpandA(ρ)_{row, col} ∘ z`, the matrix polynomial living only in this
 /// frame.
 #[inline(never)]
-fn matrix_term<const TURBO: bool>(w: &mut Poly, rho: &[u8], nonce: u16, z: &Poly) {
+fn matrix_term<const TURBO: bool>(
+    w: &mut Poly,
+    rho: &[u8; SEEDBYTES],
+    row: usize,
+    col: usize,
+    z: &Poly,
+) {
     let mut a = Poly::ZERO;
-    a.uniform::<TURBO>(rho, nonce);
+    a.uniform::<TURBO>(rho, row, col);
     w.add_products(&a, z);
 }
 
@@ -373,22 +388,22 @@ impl<const TURBO: bool> VerifyingKey<TURBO> {
         context: &[u8],
         signature: &Signature,
     ) -> Result<(), Error> {
-        if context.len() > CONTEXT_MAX_LEN {
-            return Err(Error::ContextTooLong);
-        }
-        let m_prime = [&[0, context.len() as u8], context, message];
-        self.verify_mu(&mu::<TURBO>(&self.public_key_hash(), &m_prime), signature)
+        let mu = mu_with_context::<TURBO>(&self.public_key_hash(), context, message)?;
+        self.verify_mu(&mu, signature)
     }
 
     /// Verify caller-formatted `M′` (FIPS 204 Algorithm 8).
     /// The caller is responsible for domain separation and context framing.
     pub fn verify_internal(&self, message: &[u8], signature: &Signature) -> Result<(), Error> {
-        self.verify_mu(&mu::<TURBO>(&self.public_key_hash(), &[message]), signature)
+        self.verify_mu(
+            &shake256_hash::<TURBO, TRBYTES>(&self.public_key_hash(), &[message]),
+            signature,
+        )
     }
 
     /// ExternalMu-ML-DSA verification. The caller must correctly bind `μ` to this key and message.
-    pub fn verify_mu(&self, mu: &[u8; CRHBYTES], signature: &Signature) -> Result<(), Error> {
-        signature.verify_mu(self, mu)
+    pub fn verify_mu(&self, mu: &[u8; MU_LEN], signature: &Signature) -> Result<(), Error> {
+        verify_mu(self, mu, signature)
     }
 
     /// Prepare by value on a host: a 20 KB return value does not fit an SBPF
@@ -405,25 +420,24 @@ impl<const TURBO: bool> VerifyingKey<TURBO> {
     /// without a large return value or heap allocation, e.g. into an account
     /// borrowed with [`PreparedVerifyingKey::mut_from_bytes`].
     pub const fn prepare_into(&self, out: &mut PreparedVerifyingKey<TURBO>) {
-        let polys = out.rows.as_flattened_mut();
-        let mut index = 0;
-        while index < polys.len() {
-            // Every stored polynomial has a valid index.
-            let _ = self.prepare_poly_into(index, &mut polys[index]);
-            index += 1;
+        let mut row = 0;
+        while row < K {
+            let mut col = 0;
+            while col <= L {
+                self.prepare_poly_at(row, col, &mut out.rows[row][col]);
+                col += 1;
+            }
+            row += 1;
         }
         out.tr = self.public_key_hash();
     }
 
     /// Prepares polynomial `index` of the 20, in the order they are stored:
     /// `5i + j` is `Â_ij` from `ExpandA(ρ)` for `j < 4` and `NTT(t1_i · 2^d)`
-    /// for `j = 4`, scaled by `−f`. One polynomial lives in this frame, so a
-    /// key can be built 1,024 bytes at a time: `#[inline(never)]` keeps it
-    /// out of a caller's frame that holds the output. An invalid index
-    /// leaves the output unchanged. A key built this way verifies nothing
-    /// until all 20 are in place, and rejects its owner's signatures until
-    /// [`Self::public_key_hash`] is too: see [`PreparedVerifyingKey`].
-    #[inline(never)]
+    /// for `j = 4`, scaled by `−f`. A key can be built 1,024 bytes at a time
+    /// this way, but verifies nothing until all 20 are in place, and rejects its
+    /// owner's signatures until [`Self::public_key_hash`] is too: see
+    /// [`PreparedVerifyingKey`]. An invalid index leaves the output unchanged.
     pub const fn prepare_poly_into(
         &self,
         index: usize,
@@ -432,27 +446,30 @@ impl<const TURBO: bool> VerifyingKey<TURBO> {
         if index >= K * (L + 1) {
             return Err(Error::InvalidIndex);
         }
-        let (i, j) = (index / (L + 1), index % (L + 1));
+        self.prepare_poly_at(index / (L + 1), index % (L + 1), out);
+        Ok(())
+    }
+
+    /// Polynomial `col` of stored row `row`. One polynomial lives in this
+    /// frame; `#[inline(never)]` keeps it out of a caller's frame that holds
+    /// the output.
+    #[inline(never)]
+    const fn prepare_poly_at(&self, row: usize, col: usize, out: &mut PreparedPoly) {
         let mut p = Poly::ZERO;
-        if j < L {
-            p.uniform::<TURBO>(&self.rho, ((i << 8) + j) as u16);
+        if col < L {
+            p.uniform::<TURBO>(&self.rho, row, col);
         } else {
-            p.t1_unpack_shifted(&self.t1[i]);
+            p.t1_unpack_shifted(&self.t1[row]);
             p.ntt();
         }
-        p.freeze_scaled_into(NEG_F_PLANTARD, out);
-        out.set_coefficient(0, out.coefficient(0) as u32 + tag::<TURBO>(index));
-        Ok(())
+        p.freeze_scaled_into(NEG_F, out);
+        let tag = tag::<TURBO>((L + 1) * row + col);
+        out.set_coefficient(0, out.coefficient(0) as u32 + tag);
     }
 
     /// Compute the 64-byte public-key hash (`tr = H(pk, 64)`, FIPS 204 Algorithm 6 line 9).
     pub const fn public_key_hash(&self) -> [u8; TRBYTES] {
-        let mut s = Shake::<256, TURBO>::new();
-        s.absorb(self.as_bytes());
-        let mut s = s.finalize_with_domain::<0x1f>();
-        let mut tr = [0u8; TRBYTES];
-        s.squeeze(&mut tr);
-        tr
+        shake256_hash::<TURBO, PUBLIC_KEY_LEN>(self.as_bytes(), &[])
     }
 
     /// Encoded byte length.
@@ -462,30 +479,21 @@ impl<const TURBO: bool> VerifyingKey<TURBO> {
     /// Any bytes of this length decode, including a never-written account, for
     /// which anyone can compute a valid signature. Check
     /// [account initialization](VerifyingKey#account-initialization) before use.
-    #[allow(unsafe_code)]
     pub const fn from_bytes(bytes: &[u8; PUBLIC_KEY_LEN]) -> Self {
-        // SAFETY: the same size, and every byte pattern is a key encoding.
-        unsafe { core::mem::transmute(*bytes) }
+        bytes::from_bytes(bytes)
     }
 
     /// Borrow a key after checking only its length.
     /// Any bytes of this length decode, including a never-written account, for
     /// which anyone can compute a valid signature. Check
     /// [account initialization](VerifyingKey#account-initialization) before use.
-    #[allow(unsafe_code)]
     pub fn ref_from_bytes(bytes: &[u8]) -> Result<&Self, Error> {
-        let bytes: &[u8; PUBLIC_KEY_LEN] = bytes.try_into().map_err(|_| Error::InvalidLength)?;
-        // SAFETY: `repr(C)` byte arrays filling the checked length, at
-        // alignment 1; every byte pattern is a key encoding.
-        Ok(unsafe { &*(bytes as *const [u8; PUBLIC_KEY_LEN] as *const Self) })
+        bytes::ref_from_bytes(bytes)
     }
 
     /// Borrow the encoding without copying.
-    #[allow(unsafe_code)]
     pub const fn as_bytes(&self) -> &[u8; PUBLIC_KEY_LEN] {
-        // SAFETY: `repr(C)` byte arrays with no padding: that many
-        // initialized bytes.
-        unsafe { &*(self as *const Self as *const [u8; PUBLIC_KEY_LEN]) }
+        bytes::as_bytes(self)
     }
 }
 
@@ -514,145 +522,117 @@ impl Signature {
     pub const BYTE_LEN: usize = SIGNATURE_LEN;
 
     /// Copy a fixed-size encoding. Prefer [`Self::ref_from_bytes`] on SBPF.
-    #[allow(unsafe_code)]
     pub const fn from_bytes(bytes: &[u8; SIGNATURE_LEN]) -> Self {
-        // SAFETY: the same size, and every byte pattern is a signature encoding.
-        unsafe { core::mem::transmute(*bytes) }
+        bytes::from_bytes(bytes)
     }
 
     /// Borrow encoded bytes without copying. Verification checks cryptographic validity.
-    #[allow(unsafe_code)]
     pub fn ref_from_bytes(bytes: &[u8]) -> Result<&Self, Error> {
-        let bytes: &[u8; SIGNATURE_LEN] = bytes.try_into().map_err(|_| Error::InvalidLength)?;
-        // SAFETY: `repr(C)` byte arrays filling the checked length, at
-        // alignment 1; every byte pattern is a signature encoding.
-        Ok(unsafe { &*(bytes as *const [u8; SIGNATURE_LEN] as *const Self) })
+        bytes::ref_from_bytes(bytes)
     }
 
     /// Borrow the encoding without copying.
-    #[allow(unsafe_code)]
     pub const fn as_bytes(&self) -> &[u8; SIGNATURE_LEN] {
-        // SAFETY: `repr(C)` byte arrays with no padding: that many
-        // initialized bytes.
-        unsafe { &*(self as *const Self as *const [u8; SIGNATURE_LEN]) }
+        bytes::as_bytes(self)
     }
+}
 
+/// ExternalMu-ML-DSA: FIPS 204 Algorithm 8 from `μ = H(tr ‖ M′, 64)` on, with
+/// the key in either form.
+fn verify_mu<const TURBO: bool>(
+    key: &impl Key<TURBO>,
+    mu: &[u8; MU_LEN],
+    signature: &Signature,
+) -> Result<(), Error> {
+    let hints = ValidatedHints::new(&signature.hints)?;
+    Verification {
+        key,
+        mu,
+        signature,
+        hints,
+    }
+    .with_z0()
+}
+
+/// What every step of one verification reads, behind one pointer: SBPF passes
+/// five arguments in registers.
+///
+/// One polynomial per SBPF frame: each `with_z*` level owns `NTT(z_j)`, `rows`
+/// owns `NTT(c)`, each `row` owns its `w`. `#[inline(never)]` keeps the frames
+/// apart under LTO.
+struct Verification<'a, P, const TURBO: bool> {
+    key: &'a P,
+    mu: &'a [u8; MU_LEN],
+    signature: &'a Signature,
+    hints: ValidatedHints<'a>,
+}
+
+impl<P: Key<TURBO>, const TURBO: bool> Verification<'_, P, TURBO> {
     /// `NTT(z_j)` into `out`, after the norm check `‖z_j‖∞ < γ1 − β`.
     fn z_hat(&self, j: usize, out: &mut Poly) -> Result<(), Error> {
-        if out.z_unpack(&self.z[j], GAMMA1 - BETA) {
-            return Err(Error::InvalidSignature);
-        }
+        out.z_unpack::<{ GAMMA1 - BETA }>(&self.signature.z[j])?;
         out.ntt();
         Ok(())
     }
 
-    // One polynomial per SBPF frame: `verify_mu` owns `NTT(z_0)`,
-    // each `with_z*` level owns `NTT(z_j)`,
-    // `rows` owns `NTT(c)`, each `row` owns its `w`. `#[inline(never)]`
-    // keeps the frames apart under LTO.
-
-    /// ExternalMu-ML-DSA: FIPS 204 Algorithm 8 from `μ = H(tr ‖ M′, 64)` on,
-    /// with the key in either form.
     #[inline(never)]
-    fn verify_mu<const TURBO: bool>(
-        &self,
-        key: &impl Key<TURBO>,
-        mu: &[u8; CRHBYTES],
-    ) -> Result<(), Error> {
-        let counts = codec::hint_counts(&self.hints).ok_or(Error::InvalidSignature)?;
+    fn with_z0(&self) -> Result<(), Error> {
         let mut z0 = Poly::ZERO;
         self.z_hat(0, &mut z0)?;
-        self.with_z1(key, mu, &counts, &z0)
+        self.with_z1(&z0)
     }
 
     #[inline(never)]
-    fn with_z1<const TURBO: bool>(
-        &self,
-        key: &impl Key<TURBO>,
-        mu: &[u8; CRHBYTES],
-        counts: &[u8; K],
-        z0: &Poly,
-    ) -> Result<(), Error> {
+    fn with_z1(&self, z0: &Poly) -> Result<(), Error> {
         let mut z1 = Poly::ZERO;
         self.z_hat(1, &mut z1)?;
-        self.with_z2(key, mu, counts, z0, &z1)
+        self.with_z2(z0, &z1)
     }
 
     #[inline(never)]
-    fn with_z2<const TURBO: bool>(
-        &self,
-        key: &impl Key<TURBO>,
-        mu: &[u8; CRHBYTES],
-        counts: &[u8; K],
-        z0: &Poly,
-        z1: &Poly,
-    ) -> Result<(), Error> {
+    fn with_z2(&self, z0: &Poly, z1: &Poly) -> Result<(), Error> {
         let mut z2 = Poly::ZERO;
         self.z_hat(2, &mut z2)?;
-        self.with_z3(key, mu, counts, z0, z1, &z2)
+        self.with_z3(z0, z1, &z2)
     }
 
     #[inline(never)]
-    fn with_z3<const TURBO: bool>(
-        &self,
-        key: &impl Key<TURBO>,
-        mu: &[u8; CRHBYTES],
-        counts: &[u8; K],
-        z0: &Poly,
-        z1: &Poly,
-        z2: &Poly,
-    ) -> Result<(), Error> {
+    fn with_z3(&self, z0: &Poly, z1: &Poly, z2: &Poly) -> Result<(), Error> {
         let mut z3 = Poly::ZERO;
         self.z_hat(3, &mut z3)?;
-        self.rows(key, mu, counts, [z0, z1, z2, &z3])
+        self.rows(&[z0, z1, z2, &z3])
+    }
+
+    /// `c̃ = H(μ ‖ w1Encode(w1))`, row by row.
+    #[inline(never)]
+    fn rows(&self, z: &[&Poly; L]) -> Result<(), Error> {
+        let mut c_hat = Poly::ZERO;
+        c_hat.challenge::<TURBO>(&self.signature.c_tilde);
+        c_hat.ntt();
+
+        let mut s = Shake::<256, TURBO>::new();
+        s.absorb(self.mu);
+        for i in 0..K {
+            self.row(i, z, &c_hat, &mut s);
+        }
+        let c_tilde: [u8; CTILDEBYTES] = squeeze(&mut s);
+        if c_tilde == self.signature.c_tilde {
+            Ok(())
+        } else {
+            Err(Error::InvalidSignature)
+        }
     }
 
     /// Row `i` of `w1 = UseHint(h, INTT(Â∘ẑ − ĉ∘t̂1))`, absorbed into the
     /// running `H(μ ‖ w1Encode(w1))`.
     #[inline(never)]
-    fn row<const TURBO: bool>(
-        &self,
-        key: &impl Key<TURBO>,
-        counts: &[u8; K],
-        z: [&Poly; L],
-        c_hat: &Poly,
-        i: usize,
-        s: &mut Shake<256, TURBO>,
-    ) {
+    fn row(&self, i: usize, z: &[&Poly; L], c_hat: &Poly, s: &mut Shake<256, TURBO>) {
         let mut w = Poly::ZERO;
-        key.row(&mut w, i, z, c_hat);
+        self.key.row(&mut w, i, z, c_hat);
         w.invntt();
         let mut packed = [0u8; POLYW1_PACKEDBYTES];
-        w.finish_row(&codec::hint_bitmap(&self.hints, counts, i), &mut packed);
+        w.finish_row(&self.hints.bitmap(i), &mut packed);
         s.absorb(&packed);
-    }
-
-    /// `c̃ = H(μ ‖ w1Encode(w1))`, row by row.
-    #[inline(never)]
-    fn rows<const TURBO: bool>(
-        &self,
-        key: &impl Key<TURBO>,
-        mu: &[u8; CRHBYTES],
-        counts: &[u8; K],
-        z: [&Poly; L],
-    ) -> Result<(), Error> {
-        let mut c_hat = Poly::ZERO;
-        c_hat.challenge::<TURBO>(&self.c_tilde);
-        c_hat.ntt();
-
-        let mut s = Shake::<256, TURBO>::new();
-        s.absorb(mu);
-        for i in 0..K {
-            self.row(key, counts, z, &c_hat, i, &mut s);
-        }
-        let mut s = s.finalize_with_domain::<0x1f>();
-        let mut c2 = [0u8; CTILDEBYTES];
-        s.squeeze(&mut c2);
-        if c2 == self.c_tilde {
-            Ok(())
-        } else {
-            Err(Error::InvalidSignature)
-        }
     }
 }
 

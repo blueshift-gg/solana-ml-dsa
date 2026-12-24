@@ -77,7 +77,7 @@ verification against that cache alone cannot establish who signed the message.
 Prefer `prepare_into` or `prepare_poly_into` using the account's compact key.
 For an imported cache, call `PreparedVerifyingKey::ref_from_bytes_checked(storage, &key)?`
 once at registration. It recomputes the hash and all 20 polynomials for the
-expected key, variant and layout (1,088,038 CU for SHAKE on SBPF v3).
+expected key, variant and layout (1,088,124 CU for SHAKE on SBPF v3).
 
 Keep the completed cache in program-controlled storage. Use `ref_from_bytes`
 for later verification only while the bytes and their binding to the key,
@@ -130,18 +130,18 @@ use a 32-byte message and a 13-byte context for verification. The test programs
 use `opt-level = 3`, `lto = "fat"`, `codegen-units = 1` and overflow checks off.
 Set these optimization options in your own workspace to reproduce the build.
 [Cargo reads profiles from the workspace root](https://doc.rust-lang.org/cargo/reference/profiles.html).
-With overflow checks on, SHAKE verification used 262,494 CU with a prepared
-key and 1,331,459 CU with a compact key.
+With overflow checks on, SHAKE verification used 262,121 CU with a prepared
+key and 1,327,708 CU with a compact key.
 
 | Operation | SHAKE CU | TurboSHAKE CU |
 |---|---:|---:|
-| Prepare a key | 1,087,243 | 664,873 |
-| Prepare one matrix polynomial | 57,420 | 34,006 |
-| Prepare one `t1` polynomial | 16,987 | Unmeasured |
-| Verify with a prepared key | 261,376 | 219,237 |
-| Verify with a compact key | 1,328,310 | 863,869 |
+| Prepare a key | 1,087,247 | 664,877 |
+| Prepare one matrix polynomial | 57,425 | 34,011 |
+| Prepare one `t1` polynomial | 16,988 | Unmeasured |
+| Verify with a prepared key | 260,998 | 218,835 |
+| Verify with a compact key | 1,325,403 | 860,938 |
 
-Compact SHAKE verification in the table leaves just 71,690 CU under the
+Compact SHAKE verification in the table leaves just 74,597 CU under the
 [1,400,000 CU transaction limit](https://solana.com/docs/core/fees).
 Longer messages and contexts cost more to hash. Benchmark your whole
 transaction with the largest inputs you accept. Prefer a prepared key for
