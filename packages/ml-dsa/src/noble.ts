@@ -1,6 +1,7 @@
 import type { DSA } from '@noble/post-quantum/ml-dsa.js';
 import {
-  abytes, checkOptKeys, cleanBytes, getMessage, getMessagePrehash, validateVerOpts,
+  abytes, checkOptKeys, cleanBytes, copyBytes, getMessage, getMessagePrehash,
+  validateSigOpts, validateVerOpts,
 } from '@noble/post-quantum/utils.js';
 
 export function wrapNoble(dsa: DSA): DSA {
@@ -24,26 +25,42 @@ export function wrapNoble(dsa: DSA): DSA {
     },
   });
 
-  // Clear only the verification frames we create, never caller-owned inputs.
-  const verify = (format: typeof getMessage): DSA['verify'] =>
-    (signature, message, publicKey, opts = {}) => {
-      const { context } = validateVerOpts(opts);
-      abytes(signature, undefined, 'signature');
-      const frame = format(message, context);
+  function framed(format: typeof getMessage): Pick<DSA, 'sign' | 'verify'> {
+    // Noble reads the context length separately from its payload. Give both
+    // reads the same fixed input, even when the caller uses growable views.
+    function withFrame<T>(message: Uint8Array, context: Uint8Array | undefined, use: (frame: Uint8Array) => T): T {
+      if (context && context.length > 255) throw new RangeError('context should be 255 bytes or less');
+      const ctx = context && copyBytes(context);
+      let msg, frame;
       try {
-        return internal.verify(signature, frame, publicKey, { externalMu: false });
+        msg = copyBytes(message);
+        frame = format(msg, ctx);
+        return use(frame);
       } finally {
-        cleanBytes(frame);
+        cleanBytes(frame, msg, ctx);
       }
+    }
+
+    return {
+      sign(message, secretKey, opts = {}) {
+        const { context, ...options } = validateSigOpts(opts);
+        return withFrame(message, context, frame => dsa.internal.sign(frame, secretKey, options));
+      },
+      verify(signature, message, publicKey, opts = {}) {
+        const { context } = validateVerOpts(opts);
+        abytes(signature, undefined, 'signature');
+        return withFrame(message, context, frame => internal.verify(signature, frame, publicKey));
+      },
     };
+  }
 
   return Object.freeze({
     ...dsa,
     internal,
-    verify: verify(getMessage),
+    ...framed(getMessage),
     prehash: (hash) => Object.freeze({
       ...dsa.prehash(hash),
-      verify: verify(getMessagePrehash.bind(null, hash)),
+      ...framed(getMessagePrehash.bind(null, hash)),
     }),
   });
 }

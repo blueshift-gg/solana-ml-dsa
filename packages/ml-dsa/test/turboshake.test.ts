@@ -1,3 +1,4 @@
+/// <reference lib="es2024.sharedmemory" />
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { ml_dsa44_turboshake as turbo44 } from '@blueshift-gg/solana-ml-dsa/turboshake';
@@ -36,6 +37,32 @@ test('Noble signing options and rejection behavior', () => {
   }
   expect(() => turbo44.sign(message, secretKey, { context: new Uint8Array(256) })).toThrow();
   expect(() => turbo44.sign(message, new Uint8Array(32))).toThrow();
+});
+
+test('growable views use the same frames as fixed inputs', () => {
+  const { secretKey, publicKey } = turbo44.keygen(seed);
+  const buffer = new SharedArrayBuffer(context.length + 1, { maxByteLength: 257 });
+  const ctx = new Uint8Array(buffer, 1);
+  ctx.set(context);
+  const msg = new Uint8Array(new SharedArrayBuffer(message.length, { maxByteLength: 64 }));
+  msg.set(message);
+  const hash = Object.assign((input: Uint8Array) => {
+    expect(input.buffer).toBeInstanceOf(ArrayBuffer);
+    return sha512(input);
+  }, sha512);
+
+  for (const signer of [turbo44, turbo44.prehash(hash)]) {
+    const expected = signer.sign(message, secretKey, { context, extraEntropy: false });
+    expect(signer.sign(msg, secretKey, { context: ctx, extraEntropy: false })).toEqual(expected);
+    expect(signer.verify(expected, msg, publicKey, { context: ctx })).toBe(true);
+  }
+  expect(new Uint8Array(ctx)).toEqual(context);
+  expect(new Uint8Array(msg)).toEqual(message);
+  buffer.grow(257);
+  for (const signer of [turbo44, turbo44.prehash(hash)]) {
+    expect(() => signer.sign(msg, secretKey, { context: ctx })).toThrow(RangeError);
+    expect(() => signer.verify(new Uint8Array(2420), msg, publicKey, { context: ctx })).toThrow(RangeError);
+  }
 });
 
 test('non-enumerable context and signing options survive normalization', () => {
