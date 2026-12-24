@@ -32,6 +32,9 @@ pub enum Error {
     InvalidIndex,
     /// The signature does not verify under the key, or is malformed.
     InvalidSignature,
+    /// A polynomial of the prepared key is missing, in the wrong place, or was
+    /// prepared for another variant or layout.
+    InvalidTag,
 }
 
 impl core::fmt::Display for Error {
@@ -42,6 +45,7 @@ impl core::fmt::Display for Error {
             Self::InvalidEncoding => "invalid prepared key encoding",
             Self::InvalidAlignment => "prepared storage must be four-byte aligned",
             Self::InvalidIndex => "prepared polynomial index out of range",
+            Self::InvalidTag => "prepared key incomplete, or of another variant or layout",
             Self::InvalidSignature => "invalid signature",
         })
     }

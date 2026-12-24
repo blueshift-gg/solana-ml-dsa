@@ -191,9 +191,9 @@ impl Poly {
     ///
     /// The reference reduces each product; reduction is linear modulo Q, so
     /// reducing the sum is congruent up to a constant factor the prepared
-    /// tables absorb. `a` and `t` are standard representatives, `z` and `c`
-    /// transform outputs below 2^27, so the sum is below 2^53, within the
-    /// reduction's `Q^2 · 2^16`.
+    /// tables absorb. Row words can be any 32-bit value (tags put some above
+    /// `Q`), `z` and `c` are transform outputs below 2^27, so the sum is below
+    /// `5 · 2^59`, within the reduction's `Q^2 · 2^16`.
     pub const fn row_lazy(&mut self, row: &[PreparedPoly; 5], z: [&Poly; 4], c: &Poly) {
         #[inline(always)]
         const fn at(row: &[PreparedPoly; 5], z: [&Poly; 4], c: &Poly, k: usize) -> i64 {

@@ -77,13 +77,16 @@ verification against that cache alone cannot establish who signed the message.
 Prefer `prepare_into` or `prepare_poly_into` using the account's compact key.
 For an imported cache, call `PreparedVerifyingKey::ref_from_bytes_checked(storage, &key)?`
 once at registration. It recomputes the hash and all 20 polynomials for the
-expected key, variant and layout (1,087,617 CU for SHAKE on SBPF v3).
+expected key, variant and layout (1,088,038 CU for SHAKE on SBPF v3).
 
 Keep the completed cache in program-controlled storage. Use `ref_from_bytes`
 for later verification only while the bytes and their binding to the key,
-variant and layout version remain intact. It checks length and alignment only.
-The host decoder `from_bytes` checks coefficient ranges, and `public_key_hash()`
-reads the stored hash. Neither checks which public key produced the cache.
+variant and layout version remain intact. It checks length, alignment and a tag
+in each polynomial, and returns `Error::InvalidTag` if one is missing, misplaced,
+or of another variant or layout. The host decoder `from_bytes` also checks
+coefficient ranges, and `public_key_hash()` reads the stored hash. None of them
+checks which public key produced the cache. Many encodings verify as the same
+key, so do not use prepared bytes or their hash to identify one.
 
 The prepared key is 20 polynomials of 1,024 bytes, one after another, then the
 64-byte public-key hash at `PUBLIC_KEY_HASH_OFFSET`. Row `i` of the matrix is
@@ -92,14 +95,30 @@ instruction cannot prepare or carry the whole key, build it a polynomial at a
 time:
 
 ```rust
-use solana_ml_dsa::ml_dsa_44::{Error, PreparedPoly, VerifyingKey};
+use solana_ml_dsa::ml_dsa_44::{Error, PreparedPoly, PreparedVerifyingKey, VerifyingKey};
 
-fn prepare_one(key: &[u8], index: usize, out: &mut PreparedPoly) -> Result<(), Error> {
-    VerifyingKey::<false>::ref_from_bytes(key)?.prepare_poly_into(index, out)
+/// Step `step` of 21, in any order, from the compact key bound to the account.
+fn prepare_step(key: &[u8], storage: &mut [u8], step: usize) -> Result<(), Error> {
+    let key = VerifyingKey::<false>::ref_from_bytes(key)?;
+    if storage.len() != PreparedVerifyingKey::<false>::BYTE_LEN {
+        return Err(Error::InvalidLength);
+    }
+    if step == 20 {
+        storage[PreparedVerifyingKey::<false>::PUBLIC_KEY_HASH_OFFSET..]
+            .copy_from_slice(&key.public_key_hash());
+    } else {
+        let mut poly = PreparedPoly::ZERO;
+        key.prepare_poly_into(step, &mut poly)?;
+        storage[step * 1024..][..1024].copy_from_slice(poly.as_bytes());
+    }
+    Ok(())
 }
 ```
 
-`PreparedPoly::as_bytes` is the polynomial as the prepared key stores it.
+**Start from zeroed storage.** A key that is missing polynomials could accept
+signatures anyone can compute, so it verifies nothing until all 20 tags are in
+place. Polynomials left from an earlier key still have theirs. Without the
+hash, the key rejects its owner's signatures.
 
 The [on-chain tests](https://github.com/blueshift-gg/solana-ml-dsa/blob/main/tests/sbpf.rs) prepare a key into a program's storage and verify
 from those bytes.
@@ -111,15 +130,15 @@ use a 32-byte message and a 13-byte context for verification. The test programs
 use `opt-level = 3`, `lto = "fat"`, `codegen-units = 1` and overflow checks off.
 Set these optimization options in your own workspace to reproduce the build.
 [Cargo reads profiles from the workspace root](https://doc.rust-lang.org/cargo/reference/profiles.html).
-With overflow checks on, SHAKE verification used 262,393 CU with a prepared
+With overflow checks on, SHAKE verification used 262,494 CU with a prepared
 key and 1,331,459 CU with a compact key.
 
 | Operation | SHAKE CU | TurboSHAKE CU |
 |---|---:|---:|
-| Prepare a key | 1,086,923 | 664,553 |
-| Prepare one matrix polynomial | 57,404 | 33,990 |
-| Prepare one `t1` polynomial | 16,971 | Unmeasured |
-| Verify with a prepared key | 261,276 | 219,137 |
+| Prepare a key | 1,087,243 | 664,873 |
+| Prepare one matrix polynomial | 57,420 | 34,006 |
+| Prepare one `t1` polynomial | 16,987 | Unmeasured |
+| Verify with a prepared key | 261,376 | 219,237 |
 | Verify with a compact key | 1,328,310 | 863,869 |
 
 Compact SHAKE verification in the table leaves just 71,690 CU under the
@@ -149,6 +168,8 @@ Breaking:
 - A prepared key stores its polynomials one after another instead of
   coefficient by coefficient. Bytes prepared by 0.1.0 do not verify; prepare
   them again. Public keys and signatures are FIPS 204's, unchanged.
+- Each prepared polynomial carries a tag for its position, variant and layout.
+  Decoding and verification return `Error::InvalidTag` unless all 20 are right.
 - `VerifyingKey::prepare_poly_into` and `PreparedPoly` replace the row calls:
   `prepare_row_into`, `PreparedVerifyingKey::{row, borrow_row_mut, ROW_BYTE_LEN}`
   and `PreparedRow` are removed.

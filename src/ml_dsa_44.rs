@@ -6,7 +6,7 @@
 pub use crate::Error;
 use crate::params::{
     BETA, CRHBYTES, CTILDEBYTES, GAMMA1, K, L, N, POLYT1_PACKEDBYTES, POLYVECH_PACKEDBYTES,
-    POLYW1_PACKEDBYTES, POLYZ_PACKEDBYTES, SEEDBYTES, TRBYTES,
+    POLYW1_PACKEDBYTES, POLYZ_PACKEDBYTES, Q, SEEDBYTES, TRBYTES,
 };
 pub use crate::params::{CONTEXT_MAX_LEN, PUBLIC_KEY_LEN, SIGNATURE_LEN};
 use crate::poly::Poly;
@@ -74,12 +74,22 @@ const _: () = assert!(size_of::<Signature>() == SIGNATURE_LEN && align_of::<Sign
 /// Â_i3, t̂1_i)` for each row `i`, then `tr`; so the key can be built, and
 /// copied, a polynomial at a time ([`VerifyingKey::prepare_poly_into`]).
 ///
-/// Only verify after writing all 20 polynomials and `tr` from the same
-/// registered compact key and variant. Incomplete caches and buffers filled
-/// with any single byte can accept forged signatures.
-/// Even a complete cache supplied by a registrant can accept another signer's
-/// signature. Check imported bytes with [`Self::ref_from_bytes_checked`] against
-/// the compact key bound to the account before using them for authorization.
+/// The first word of each polynomial also carries a tag for its position, the
+/// variant and the layout, as a multiple of `Q` added to the coefficient: the
+/// residue is the same, so the arithmetic does not see it. Decoding and
+/// verification return [`Error::InvalidTag`] unless all 20 tags are right, so a
+/// buffer that was never written, was filled with one byte value, or is
+/// missing a polynomial or has one in another's place verifies nothing.
+///
+/// The tags are not authentication. Polynomials someone else chose can accept
+/// forged signatures, even if every coefficient is in range. Prepare all 20 and
+/// `tr` from the same registered compact key, and check imported bytes with
+/// [`Self::ref_from_bytes_checked`] against the compact key bound to the
+/// account before using them for authorization.
+///
+/// Neither these bytes nor [`Self::public_key_hash`] identify a key: many
+/// encodings verify as the same key, and the stored hash is not checked
+/// against the polynomials. Identify a key by its compact form.
 #[repr(C)]
 pub struct PreparedVerifyingKey<const TURBO: bool = false> {
     /// `−f · (Â_i0, Â_i1, Â_i2, Â_i3, NTT(t1_i · 2^d))`, standard
@@ -117,36 +127,59 @@ impl PreparedPoly {
 
 const PREPARED_KEY_LEN: usize = size_of::<PreparedVerifyingKey>();
 
+/// What the first word of polynomial `index` carries on top of its coefficient:
+/// a multiple of `Q`, never zero, different for every position, variant and
+/// layout. A 32-bit word has room for multiples up to 511.
+const fn tag<const TURBO: bool>(index: usize) -> u32 {
+    /// Add one when the stored form changes.
+    const LAYOUT: usize = 0;
+    const POLYS: usize = K * (L + 1);
+    const { assert!((LAYOUT + 1) * 2 * POLYS <= 511) };
+    let multiple = 1 + index + POLYS * (TURBO as usize + 2 * LAYOUT);
+    multiple as u32 * Q as u32
+}
+
 impl<const TURBO: bool> PreparedVerifyingKey<TURBO> {
-    /// Decode an owned cache on a host, checking that every coefficient is below `Q`.
+    fn check_tags(&self) -> Result<(), Error> {
+        for (index, poly) in self.rows.as_flattened().iter().enumerate() {
+            let coefficient = poly.coefficient(0) - tag::<TURBO>(index) as i64;
+            if !(0..Q).contains(&coefficient) {
+                return Err(Error::InvalidTag);
+            }
+        }
+        Ok(())
+    }
+
+    /// Decode an owned cache on a host, checking the tags and that every coefficient is below `Q`.
     /// A cache can pass this check and accept another signer's signature.
     /// For untrusted input, use [`Self::ref_from_bytes_checked`] with the expected
     /// compact key, or prepare the cache directly from that key.
     #[cfg(not(target_os = "solana"))]
     pub fn from_bytes(bytes: &[u8; PREPARED_KEY_LEN]) -> Result<Self, Error> {
         let mut out = Self::ZERO;
-        for (value, bytes) in out
-            .rows
-            .as_flattened_mut()
-            .iter_mut()
+        let (words, tr) = bytes.split_at(Self::PUBLIC_KEY_HASH_OFFSET);
+        let polys = out.rows.as_flattened_mut().iter_mut();
+        for (value, bytes) in polys
             .flat_map(|poly| &mut poly.0)
-            .zip(bytes[..Self::PUBLIC_KEY_HASH_OFFSET].as_chunks::<4>().0)
+            .zip(words.as_chunks::<4>().0)
         {
-            let coefficient = u32::from_le_bytes(*bytes);
-            if coefficient >= crate::params::Q as u32 {
+            *value = u32::from_ne_bytes(*bytes);
+        }
+        out.tr.copy_from_slice(tr);
+        // A right tag leaves a first word one encoding; the rest carry none.
+        out.check_tags()?;
+        for poly in out.rows.as_flattened() {
+            if (1..N).any(|k| poly.coefficient(k) >= Q) {
                 return Err(Error::InvalidEncoding);
             }
-            *value = coefficient.to_le();
         }
-        out.tr
-            .copy_from_slice(&bytes[Self::PUBLIC_KEY_HASH_OFFSET..]);
         Ok(out)
     }
 
     /// Byte length of the prepared form, excluding any caller-owned account header.
     pub const BYTE_LEN: usize = PREPARED_KEY_LEN;
 
-    /// The all-zero value to [`VerifyingKey::prepare_into`].
+    /// The all-zero value to [`VerifyingKey::prepare_into`]. It verifies nothing.
     pub const ZERO: Self = Self {
         rows: [const { [PreparedPoly::ZERO; L + 1] }; K],
         tr: [0; TRBYTES],
@@ -157,9 +190,10 @@ impl<const TURBO: bool> PreparedVerifyingKey<TURBO> {
     pub const PUBLIC_KEY_HASH_OFFSET: usize = PREPARED_KEY_LEN - TRBYTES;
 
     /// Borrows a prepared key from account data. Returns an error if the length is
-    /// not [`BYTE_LEN`](Self::BYTE_LEN) or the start is not 4-byte aligned.
+    /// not [`BYTE_LEN`](Self::BYTE_LEN), the start is not 4-byte aligned, or a
+    /// polynomial is missing, misplaced, or of another variant or layout.
     ///
-    /// This checks only length and alignment. Different words can represent
+    /// This checks nothing else. Different words can represent
     /// the same residue modulo `Q`. A caller-supplied cache can accept another
     /// signer's signature. Only borrow unchanged bytes the program prepared
     /// or checked with [`Self::ref_from_bytes_checked`] for the account's
@@ -174,12 +208,15 @@ impl<const TURBO: bool> PreparedVerifyingKey<TURBO> {
         }
         // SAFETY: length and alignment checked; every bit pattern is a
         // valid `PreparedVerifyingKey` (only `u32` and `u8` fields, no padding).
-        Ok(unsafe { &*(bytes.as_ptr() as *const Self) })
+        let key = unsafe { &*(bytes.as_ptr() as *const Self) };
+        key.check_tags()?;
+        Ok(key)
     }
 
     /// Borrow an imported cache only if every byte matches the preparation
     /// of the expected public key with this `TURBO` choice and layout.
-    /// Returns [`Error::InvalidEncoding`] on mismatch. Use once at registration
+    /// Returns [`Error::InvalidTag`] for another variant or layout and
+    /// [`Error::InvalidEncoding`] for any other mismatch. Use once at registration
     /// since this recomputes all 20 polynomials, one at a time.
     pub fn ref_from_bytes_checked<'a>(
         bytes: &'a [u8],
@@ -200,7 +237,8 @@ impl<const TURBO: bool> PreparedVerifyingKey<TURBO> {
     }
 
     /// Mutable form of [`ref_from_bytes`](Self::ref_from_bytes), for
-    /// [`VerifyingKey::prepare_into`].
+    /// [`VerifyingKey::prepare_into`] to write: the tags are not checked here,
+    /// but verification checks them.
     #[allow(unsafe_code)]
     pub fn mut_from_bytes(bytes: &mut [u8]) -> Result<&mut PreparedVerifyingKey<TURBO>, Error> {
         if bytes.len() != Self::BYTE_LEN {
@@ -254,6 +292,9 @@ impl<const TURBO: bool> PreparedVerifyingKey<TURBO> {
 
     /// ExternalMu-ML-DSA verification; the caller correctly binds `μ` to the key and message.
     pub fn verify_mu(&self, mu: &[u8; CRHBYTES], signature: &Signature) -> Result<(), Error> {
+        // Every entry point ends here, including on keys that did not come
+        // from `ref_from_bytes`.
+        self.check_tags()?;
         signature.verify_mu(self, mu)
     }
 }
@@ -380,7 +421,8 @@ impl<const TURBO: bool> VerifyingKey<TURBO> {
     /// key can be built 1,024 bytes at a time: `#[inline(never)]` keeps it
     /// out of a caller's frame that holds the output. An invalid index
     /// leaves the output unchanged. A key built this way verifies nothing
-    /// until it is whole: see [`PreparedVerifyingKey`].
+    /// until all 20 are in place, and rejects its owner's signatures until
+    /// [`Self::public_key_hash`] is too: see [`PreparedVerifyingKey`].
     #[inline(never)]
     pub const fn prepare_poly_into(
         &self,
@@ -399,6 +441,7 @@ impl<const TURBO: bool> VerifyingKey<TURBO> {
             p.ntt();
         }
         p.freeze_scaled_into(NEG_F_PLANTARD, out);
+        out.set_coefficient(0, out.coefficient(0) as u32 + tag::<TURBO>(index));
         Ok(())
     }
 
