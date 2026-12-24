@@ -62,7 +62,7 @@ const _: () = assert!(size_of::<Signature>() == SIGNATURE_LEN && align_of::<Sign
 /// What verification needs from a public key, computed once: `Â =
 /// ExpandA(ρ)` and `NTT(t1 · 2^d)` scaled by `−f`, and `tr = H(pk, 64)`.
 /// 20,544 bytes, 4-byte aligned, no padding; an account holds these bytes.
-/// `TURBO` must match the key that produced the cache and is not encoded in it.
+/// `TURBO` must match the key that produced the cache; the tags below check it.
 ///
 /// The scaling: the reference reduces each row product by Montgomery
 /// (`× 2^-32`) and ends its inverse transform with `× f · 2^-32`; this
