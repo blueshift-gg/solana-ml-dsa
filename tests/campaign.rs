@@ -10,6 +10,9 @@
 //! cargo test --release --test campaign -- --ignored --nocapture
 //! ```
 
+mod common;
+
+use common::{HINT_OFFSET, OMEGA, Rng, hint_block, hint_lists};
 use fips204::ml_dsa_44;
 use fips204::traits::{SerDes, Signer, Verifier};
 use pqcrypto_mldsa::mldsa44;
@@ -17,23 +20,6 @@ use pqcrypto_traits::sign::{DetachedSignature as _, PublicKey as _};
 use solana_ml_dsa::ml_dsa_44::{
     Error, PUBLIC_KEY_LEN, PreparedVerifyingKey, SIGNATURE_LEN, Signature, VerifyingKey,
 };
-
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
-    }
-    fn bytes(&mut self, len: usize) -> Vec<u8> {
-        (0..len).map(|_| self.next() as u8).collect()
-    }
-}
 
 /// Lengths at and around the SHAKE256 block boundary, for `μ = H(tr ‖ 0 ‖
 /// |ctx| ‖ ctx ‖ msg)`: `tr` is 64 bytes, so the first block holds 70 more.
@@ -228,23 +214,10 @@ fn well_formed_hint_mutations_are_rejected_by_all() {
         let ctx = rng.bytes(8);
         let msg = rng.bytes(64);
         let sig = rust_sign(&sk, &ctx, &msg);
-        let hints = &sig[SIGNATURE_LEN - 84..];
-        let counts: [usize; 4] = core::array::from_fn(|i| hints[80 + i] as usize);
-        let lists: Vec<Vec<u8>> = (0..4)
-            .map(|i| hints[if i == 0 { 0 } else { counts[i - 1] }..counts[i]].to_vec())
-            .collect();
-        let with = |lists: &[Vec<u8>]| -> [u8; SIGNATURE_LEN] {
+        let lists = hint_lists(&sig);
+        let with = |lists: &[Vec<u8>; 4]| -> [u8; SIGNATURE_LEN] {
             let mut out = sig;
-            let block = &mut out[SIGNATURE_LEN - 84..];
-            block.fill(0);
-            let mut k = 0;
-            for (i, list) in lists.iter().enumerate() {
-                for &idx in list {
-                    block[k] = idx;
-                    k += 1;
-                }
-                block[80 + i] = k as u8;
-            }
+            out[HINT_OFFSET..].copy_from_slice(&hint_block(lists));
             out
         };
         assert_eq!(with(&lists), sig, "repacking is the identity");
@@ -277,7 +250,7 @@ fn well_formed_hint_mutations_are_rejected_by_all() {
                 }
             }
             // Add an index in the first gap, if ω allows.
-            if counts[3] < 80 {
+            if lists.iter().map(Vec::len).sum::<usize>() < OMEGA {
                 let mut l = lists.clone();
                 let free = (0..=255u8).find(|v| !l[i].contains(v)).unwrap();
                 l[i].push(free);
@@ -327,7 +300,7 @@ fn garbage_keys_and_signatures_never_panic_and_agree() {
         z_random[32..32 + 2304].copy_from_slice(&rng.bytes(2304));
         assert!(!real.agree(&ctx, &msg, &z_random, &format!("random z {i}")));
         let mut no_hints = sig;
-        no_hints[SIGNATURE_LEN - 84..].fill(0);
+        no_hints[HINT_OFFSET..].fill(0);
         assert!(!real.agree(&ctx, &msg, &no_hints, &format!("zero hints {i}")));
         let mut c_random = sig;
         c_random[..32].copy_from_slice(&rng.bytes(32));

@@ -8,23 +8,21 @@
 //! group holds three cases each of: valid, modified message, modified
 //! commitment, modified `z`, modified hint.
 
-use serde_json::Value;
-use solana_ml_dsa::ml_dsa_44::{PreparedVerifyingKey, Signature, VerifyingKey};
+mod common;
 
-fn unhex(s: &str) -> Vec<u8> {
-    (0..s.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
-        .collect()
-}
+use common::unhex;
+use serde_json::Value;
+use solana_ml_dsa::ml_dsa_44::{
+    PUBLIC_KEY_LEN, PreparedVerifyingKey, SIGNATURE_LEN, Signature, VerifyingKey,
+};
 
 fn cases() -> Vec<Value> {
     serde_json::from_str(include_str!("fixtures/acvp_mldsa44_sigver.json")).unwrap()
 }
 
 fn key_and_sig(case: &Value) -> (PreparedVerifyingKey, Signature) {
-    let pk: [u8; 1312] = unhex(case["pk"].as_str().unwrap()).try_into().unwrap();
-    let sig: [u8; 2420] = unhex(case["signature"].as_str().unwrap())
+    let pk: [u8; PUBLIC_KEY_LEN] = unhex(case["pk"].as_str().unwrap()).try_into().unwrap();
+    let sig: [u8; SIGNATURE_LEN] = unhex(case["signature"].as_str().unwrap())
         .try_into()
         .unwrap();
     (

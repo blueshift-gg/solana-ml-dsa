@@ -8,36 +8,13 @@
 //! REGENERATE_FIXTURES=1 cargo +stable test --release --test fixture -- --ignored
 //! ```
 
+mod common;
+
+use common::Rng;
 use fips204::ml_dsa_44;
 use fips204::traits::{SerDes, Signer};
-use rand_core::{CryptoRng, RngCore};
+use rand_core::RngCore;
 use std::fmt::Write as _;
-
-struct Xorshift(u64);
-
-impl RngCore for Xorshift {
-    fn next_u32(&mut self) -> u32 {
-        self.next_u64() as u32
-    }
-    fn next_u64(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-    fn fill_bytes(&mut self, dest: &mut [u8]) {
-        for b in dest {
-            *b = self.next_u64() as u8;
-        }
-    }
-    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rand_core::Error> {
-        self.fill_bytes(dest);
-        Ok(())
-    }
-}
-
-// Not a secure generator: it only has to be deterministic for the fixture.
-impl CryptoRng for Xorshift {}
 
 fn array(name: &str, bytes: &[u8]) -> String {
     let mut s = format!("const {name}: [u8; {}] = [\n", bytes.len());
@@ -60,7 +37,7 @@ fn regenerate_sbpf_fixture() {
     }
 
     const SEED: u64 = 0x5eed_4d4c_4453_4144;
-    let mut rng = Xorshift(SEED);
+    let mut rng = Rng(SEED);
     let (pk, sk) = ml_dsa_44::try_keygen_with_rng(&mut rng).unwrap();
     let context = b"solana-ml-dsa";
     // A 32-byte digest, as a program would hash its authorised payload.

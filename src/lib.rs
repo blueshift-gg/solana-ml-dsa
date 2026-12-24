@@ -1,8 +1,9 @@
 #![doc = include_str!("../README.md")]
 #![no_std]
-#![deny(missing_docs, unsafe_code)]
+#![deny(missing_docs, unsafe_code, clippy::undocumented_unsafe_blocks)]
 
-mod codec;
+mod bytes;
+mod hints;
 mod ntt;
 mod params;
 mod poly;
