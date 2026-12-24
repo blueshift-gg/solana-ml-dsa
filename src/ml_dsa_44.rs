@@ -459,7 +459,9 @@ impl<const TURBO: bool> VerifyingKey<TURBO> {
     pub const BYTE_LEN: usize = PUBLIC_KEY_LEN;
 
     /// Copy a fixed-size encoding. Prefer [`Self::ref_from_bytes`] on SBPF.
-    /// Check [account initialization](VerifyingKey#account-initialization) before use.
+    /// Any bytes of this length decode, including a never-written account, for
+    /// which anyone can compute a valid signature. Check
+    /// [account initialization](VerifyingKey#account-initialization) before use.
     #[allow(unsafe_code)]
     pub const fn from_bytes(bytes: &[u8; PUBLIC_KEY_LEN]) -> Self {
         // SAFETY: the same size, and every byte pattern is a key encoding.
@@ -467,7 +469,9 @@ impl<const TURBO: bool> VerifyingKey<TURBO> {
     }
 
     /// Borrow a key after checking only its length.
-    /// Check [account initialization](VerifyingKey#account-initialization) before use.
+    /// Any bytes of this length decode, including a never-written account, for
+    /// which anyone can compute a valid signature. Check
+    /// [account initialization](VerifyingKey#account-initialization) before use.
     #[allow(unsafe_code)]
     pub fn ref_from_bytes(bytes: &[u8]) -> Result<&Self, Error> {
         let bytes: &[u8; PUBLIC_KEY_LEN] = bytes.try_into().map_err(|_| Error::InvalidLength)?;
