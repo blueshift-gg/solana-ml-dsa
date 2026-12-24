@@ -174,9 +174,9 @@ fn optimised_row(
     let mut row = [PreparedPoly::ZERO; L + 1];
     for k in 0..N {
         for j in 0..L {
-            row[j].0[k] = scale(a[j][k]);
+            row[j].set_coefficient(k, scale(a[j][k]));
         }
-        row[L].0[k] = scale(t[k]);
+        row[L].set_coefficient(k, scale(t[k]));
     }
     let mut z_hat = [Poly::ZERO; L];
     for j in 0..L {
@@ -316,7 +316,7 @@ fn hint_bitmap_matches_the_encoding() {
     }
 }
 
-/// The heavy run: run with `cargo test --release --test exact -- --ignored`.
+/// Run with `cargo +stable test --release --lib exact_oracle_campaign -- --ignored`.
 #[test]
 #[ignore]
 fn exact_oracle_campaign() {

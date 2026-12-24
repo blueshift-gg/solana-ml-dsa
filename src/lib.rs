@@ -15,13 +15,16 @@ mod tests;
 pub mod ml_dsa_44;
 
 /// Signature verification failure.
+///
+/// Every variant has a nonzero discriminant, so casting an error to `u64`
+/// never returns Solana's success code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     /// The context string exceeds 255 bytes (FIPS 204 Algorithm 3).
-    ContextTooLong,
+    ContextTooLong = 1,
     /// An encoded value or output buffer has the wrong length.
     InvalidLength,
-    /// A prepared coefficient is not a canonical representative modulo Q.
+    /// The prepared encoding is noncanonical or differs from the expected key.
     InvalidEncoding,
     /// Prepared storage must be aligned to four bytes.
     InvalidAlignment,
@@ -29,6 +32,9 @@ pub enum Error {
     InvalidIndex,
     /// The signature does not verify under the key, or is malformed.
     InvalidSignature,
+    /// A polynomial of the prepared key is missing, in the wrong place, or was
+    /// prepared for another variant or layout.
+    InvalidTag,
 }
 
 impl core::fmt::Display for Error {
@@ -36,9 +42,10 @@ impl core::fmt::Display for Error {
         f.write_str(match self {
             Self::ContextTooLong => "context exceeds 255 bytes",
             Self::InvalidLength => "invalid byte length",
-            Self::InvalidEncoding => "noncanonical prepared coefficient",
+            Self::InvalidEncoding => "invalid prepared key encoding",
             Self::InvalidAlignment => "prepared storage must be four-byte aligned",
             Self::InvalidIndex => "prepared polynomial index out of range",
+            Self::InvalidTag => "prepared key incomplete, or of another variant or layout",
             Self::InvalidSignature => "invalid signature",
         })
     }

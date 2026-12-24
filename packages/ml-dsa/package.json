@@ -16,17 +16,22 @@
       "default": "./dist/turboshake.js"
     }
   },
-  "files": ["dist/turboshake.js", "dist/turboshake.d.ts", "LICENSE"],
+  "files": [
+    "turboshake.js",
+    "turboshake.d.ts",
+    "dist/turboshake.js",
+    "dist/turboshake.d.ts",
+    "LICENSE"
+  ],
   "scripts": {
-    "build": "tsc -p tsconfig.json && node build.mjs",
+    "build": "node build.mjs && tsc -p tsconfig.json",
     "prepack": "npm run build"
   },
   "engines": { "node": ">=20.19.0" },
-  "publishConfig": { "access": "public" },
+  "publishConfig": { "access": "public", "provenance": true },
   "dependencies": {
-    "@noble/curves": "2.4.0",
-    "@noble/hashes": "2.4.0",
-    "@noble/post-quantum": "0.7.1"
+    "@noble/hashes": "2.5.1",
+    "@noble/post-quantum": "0.8.1"
   },
   "devDependencies": {
     "esbuild": "0.28.2"

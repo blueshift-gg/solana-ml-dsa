@@ -5,7 +5,7 @@
 //! are reproducible. Rewrites the fixture block of `sbpf.rs` in place.
 //!
 //! ```sh
-//! cargo test --release --test fixture -- --ignored
+//! REGENERATE_FIXTURES=1 cargo +stable test --release --test fixture -- --ignored
 //! ```
 
 use fips204::ml_dsa_44;
@@ -55,6 +55,10 @@ fn array(name: &str, bytes: &[u8]) -> String {
 #[test]
 #[ignore]
 fn regenerate_sbpf_fixture() {
+    if std::env::var("REGENERATE_FIXTURES").as_deref() != Ok("1") {
+        return;
+    }
+
     const SEED: u64 = 0x5eed_4d4c_4453_4144;
     let mut rng = Xorshift(SEED);
     let (pk, sk) = ml_dsa_44::try_keygen_with_rng(&mut rng).unwrap();
@@ -66,7 +70,7 @@ fn regenerate_sbpf_fixture() {
 
     let mut block = format!(
         "// fips204 ML-DSA-44, deterministic seed 0x{SEED:x}; regenerate with\n\
-         // `cargo test --release --test fixture -- --ignored`.\n"
+         // `REGENERATE_FIXTURES=1 cargo +stable test --release --test fixture -- --ignored`.\n"
     );
     block.push_str(&array("PUBLIC_KEY", &pk.clone().into_bytes()));
     block.push_str(&array("SIGNATURE", &signature));

@@ -1,6 +1,6 @@
 //! SBPF CU measurement under Mollusk via `svm-unit-test`; needs
-//! `cargo build-sbf`. The fixture is one valid ACVP case, embedded so the
-//! generated program is self-contained.
+//! `cargo build-sbf`. The embedded SHAKE fixture comes from `fips204` with
+//! a fixed seed so the generated program is self-contained.
 //!
 //! ```sh
 //! cargo test --test sbpf -- --nocapture --test-threads=1
@@ -11,7 +11,7 @@ use svm_unit_test::{ProgramError, svm_test};
 
 // fixture-begin
 // fips204 ML-DSA-44, deterministic seed 0x5eed4d4c44534144; regenerate with
-// `cargo test --release --test fixture -- --ignored`.
+// `REGENERATE_FIXTURES=1 cargo +stable test --release --test fixture -- --ignored`.
 const PUBLIC_KEY: [u8; 1312] = [
     0x0e, 0x95, 0x63, 0xf1, 0xe6, 0x86, 0x3e, 0x6f, 0xb0, 0x13, 0xa4, 0x63, 0xb3, 0x77, 0xbd, 0xc9,
     0x34, 0x5d, 0xae, 0x74, 0x65, 0x3e, 0xda, 0x8b, 0xb0, 0x0b, 0xfd, 0xdd, 0x7a, 0xd2, 0x8a, 0x49,
@@ -508,6 +508,13 @@ static KEY: PreparedVerifyingKey = {
 };
 
 #[svm_test]
+fn check_imported_key() {
+    let key = VerifyingKey::<false>::ref_from_bytes(black_box(&PUBLIC_KEY)).unwrap();
+    let bytes = black_box(KEY.as_bytes());
+    black_box(PreparedVerifyingKey::ref_from_bytes_checked(bytes, key).unwrap());
+}
+
+#[svm_test]
 fn verify_prepared() {
     let out = black_box(&KEY).verify_with_context(
         black_box(&MESSAGE),
@@ -516,6 +523,15 @@ fn verify_prepared() {
     );
     assert!(out.is_ok());
     let _ = black_box(out);
+}
+
+/// Keep the inline owned conversion within the frame limit in this build.
+#[svm_test]
+fn verify_owned_signature() {
+    let signature = Signature::try_from(black_box(SIGNATURE.as_slice())).unwrap();
+    black_box(&KEY)
+        .verify_with_context(black_box(&MESSAGE), black_box(&CONTEXT), &signature)
+        .unwrap();
 }
 
 /// Rejection at the final commitment check costs the whole verification.
@@ -531,7 +547,7 @@ fn reject_tampered_message() -> u64 {
     black_box(out).is_err() as u64
 }
 
-/// Rejection at the norm check happens before any hashing.
+/// The norm check runs after computing `μ`. Rejection skips the challenge and commitment hashes.
 #[svm_test(error = ProgramError::Custom(1))]
 fn reject_out_of_norm_z() -> u64 {
     let mut signature = SIGNATURE;
