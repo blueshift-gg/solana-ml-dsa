@@ -75,6 +75,15 @@ fn prepare_one(key: &[u8], index: usize, out: &mut PreparedPoly) -> Result<(), E
 The [on-chain tests](https://github.com/blueshift-gg/solana-ml-dsa/blob/main/tests/sbpf.rs) prepare a key into a program's storage and verify
 from those bytes.
 
+## Building for SBF
+
+Building a Solana program that depends on this crate for SBF requires `overflow-checks = false` in the program's release profile. With `overflow-checks = true`, the SBF/LLVM toolchain can fail with `Branch target out of insn range`. This is a toolchain limitation; set the profile in your program's `Cargo.toml`:
+
+```toml
+[profile.release]
+overflow-checks = false
+```
+
 ## Compute units
 
 Measured on SBPF v3; [benchmarks](https://github.com/blueshift-gg/solana-ml-dsa/blob/main/tests/sbpf.rs).
