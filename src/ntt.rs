@@ -12,9 +12,11 @@
 //! Plantard's, with [`PLANTARD`] derived from [`ZETAS`] so that every
 //! coefficient is congruent to the reference's, in half the range.
 //!
-//! Plantard admits inputs up to `Q · 2^8`. Forward inputs are below `2^17`
-//! and grow by under `Q/2` per layer; inverse inputs are below `Q` and at
-//! most double per layer over the seven layers before the last multiply.
+//! Plantard admits inputs up to `Q · 2^8`. Forward inputs are below `2^23`
+//! (`t1 · 2^d`; `z` and the challenge are far smaller) and grow by under
+//! `Q/2` per layer, so they stay below `2^26`; inverse inputs are below `Q`
+//! and at most double per layer over the seven layers before the last
+//! multiply.
 
 use crate::params::{N, Q};
 use crate::reduce::mul_mod;
